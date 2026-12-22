@@ -154,8 +154,8 @@ export function marcarFaturas(cartao, linhas, primeira = null) {
 export function fatura(cartao, mes, lancamentos, transferencias, hoje) {
   const compras = lancamentos.filter((l) => l.conta_id === cartao.id && l.fatura_mes?.slice(0, 7) === mes);
   const pagamentos = transferencias.filter((t) => t.para_conta_id === cartao.id && t.fatura_mes?.slice(0, 7) === mes);
-  // No cartão o saldo inicial é negativo: o que já se devia entra na primeira fatura.
-  const anterior = mes === faturaDe(cartao, cartao.acompanhar_desde) ? arredondar(-cartao.saldo_inicial) : 0;
+  // Parcelas de compras feitas antes do app, informadas no cadastro do cartão.
+  const anterior = cartao.faturas_iniciais?.[mes] ?? 0;
   const total = arredondar(soma(compras) + anterior), pago = soma(pagamentos), falta = arredondar(total - pago);
   const datas = datasDaFatura(cartao, mes), aberta = faturaDe(cartao, hoje);
   let situacao = mes > aberta ? "futura" : mes === aberta ? "aberta" : "fechada";
@@ -164,13 +164,36 @@ export function fatura(cartao, mes, lancamentos, transferencias, hoje) {
   return { mes, compras, pagamentos, anterior, total, pago, falta, situacao, ...datas };
 }
 export function faturasDoCartao(cartao, lancamentos, transferencias, hoje) {
-  const meses = new Set([faturaDe(cartao, hoje), faturaDe(cartao, cartao.acompanhar_desde)]);
+  const meses = new Set([faturaDe(cartao, hoje), ...Object.keys(cartao.faturas_iniciais ?? {})]);
   for (const l of lancamentos) if (l.conta_id === cartao.id && l.fatura_mes) meses.add(l.fatura_mes.slice(0, 7));
   for (const t of transferencias) if (t.para_conta_id === cartao.id && t.fatura_mes) meses.add(t.fatura_mes.slice(0, 7));
   return [...meses].sort().map((m) => fatura(cartao, m, lancamentos, transferencias, hoje));
 }
+// Tudo que se deve no cartão. `saldo_inicial` é negativo: dívida antiga ainda sem fatura definida.
+export const limiteUsado = (cartao, faturas) => arredondar(faturas.reduce((t, f) => t + f.falta, 0) - cartao.saldo_inicial);
 export function limiteDisponivel(cartao, faturas) {
-  return cartao.limite == null ? null : arredondar(cartao.limite - faturas.reduce((t, f) => t + f.falta, 0));
+  return cartao.limite == null ? null : arredondar(cartao.limite - limiteUsado(cartao, faturas));
+}
+// Faturas que ainda podem ser ajustadas: a fechada que não venceu, se houver, a aberta e as próximas.
+export function faturasAjustaveis(cartao, hoje, quantas = 12) {
+  const aberta = faturaDe(cartao, hoje), anterior = somarMesAno(aberta, -1);
+  const inicio = datasDaFatura(cartao, anterior).vencimento >= hoje ? anterior : aberta;
+  return { aberta, meses: Array.from({ length: quantas }, (_, i) => somarMesAno(inicio, i)) };
+}
+// Recebe os totais que o banco mostra e guarda só a diferença para o que já está lançado,
+// para não contar duas vezes. `faltando` avisa quando o limite usado é menor que as faturas.
+export function ajustarComBanco(cartao, lancamentos, transferencias, hoje, totais, usado = null) {
+  const iniciais = { ...cartao.faturas_iniciais }, excesso = [];
+  for (const [mes, total] of Object.entries(totais)) {
+    const lancado = soma(fatura({ ...cartao, faturas_iniciais: {} }, mes, lancamentos, transferencias, hoje).compras);
+    const resto = total === 0 && lancado > 0 && !iniciais[mes] ? 0 : arredondar(total - lancado);
+    if (resto < 0) excesso.push({ mes, lancado });
+    if (resto > 0) iniciais[mes] = resto; else delete iniciais[mes];
+  }
+  const novo = { ...cartao, faturas_iniciais: iniciais, saldo_inicial: 0 };
+  const somaFaturas = limiteUsado(novo, faturasDoCartao(novo, lancamentos, transferencias, hoje));
+  const semFatura = usado == null ? 0 : arredondar(usado - somaFaturas);
+  return { faturas_iniciais: iniciais, saldo_inicial: semFatura > 0 ? -semFatura : 0, somaFaturas, semFatura, excesso };
 }
 
 /* ---------- Backup ---------- */

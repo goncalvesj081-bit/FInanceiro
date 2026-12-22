@@ -30,7 +30,7 @@ ok("saldo soma receita e desconta despesa", (await t.numero(".saldo .valor")) ==
 await p.click('.item:has-text("Nubank")'); await p.check("dialog [name=tipo][value=cartao]", { force: true });
 await p.selectOption("dialog [name=fecha]", "25");
 ok("sugere acompanhar desde o início do ciclo", (await p.inputValue("dialog [name=desde]")) === "2026-11-25");
-await p.selectOption("dialog [name=vence]", "5"); await p.fill("dialog [name=limite]", "2000"); await p.fill("dialog [name=saldo]", "200"); await t.foto("c-form", false); await salvar();
+await p.selectOption("dialog [name=vence]", "5"); await p.fill("dialog [name=limite]", "2000"); await p.fill(`dialog [data-mes="2027-01"]`, "250"); await t.foto("c-form", false); await salvar();
 const fat = (d) => banco.lancamentos.find((l) => l.descricao === d).fatura_mes;
 ok("compra do ciclo entrou na fatura e a antiga ficou no histórico", fat("Farmácia") === "2027-01-01" && fat("Antiga") === null);
 
@@ -56,7 +56,7 @@ ok("pagamento parcial mostra quanto falta", (await p.locator(".frase").textConte
 await t.foto("c-fatura");
 await ir("contas"); await t.foto("c-contas");
 ok("pagamento sai da conta", (await t.numero(".saldo .valor")) === 4820);
-ok("limite disponível conta parcelas futuras: 2000 − (300 + 140 + 100)", (await t.numero(".limite .num")) === 1460);
+ok("limite disponível conta parcelas futuras: 2000 − (300 + 140 + 100)", (await p.locator(".limite").textContent()).includes("1.460,00 de"));
 ok("pagamento não vira despesa", total("despesa") === gastoAntes && banco.transferencias.length === 1);
 await ir(`fatura/${k}/2027-01`); await p.click("[data-acao=pagar]"); ok("sugere o que falta", (await p.inputValue("dialog [name=valor]")) === "300,00"); await salvar();
 ok("fatura paga", (await p.locator(".frase").textContent()).includes("Paga") && !(await p.locator("[data-acao=pagar]").count()));
@@ -71,11 +71,40 @@ ok("transferência não muda o total", (await t.numero(".saldo .valor")) === sal
 await p.click('.item:has-text("Reserva") >> nth=0'); await p.click("#excluir-conta"); await p.click("[data-r=sim]"); await p.waitForTimeout(150);
 ok("conta com transferência não é excluída", (await t.aviso()).includes("tem transferências") && banco.contas.length === 3);
 
+// Caixinhas ficam separadas da conta
+const naConta = await t.numero(".saldo .valor");
+await p.click("[data-tipo=caixinha][data-acao=nova-conta]"); await p.fill("dialog [name=nome]", "Praia"); await p.fill("dialog [name=guardado]", "1.200"); await t.foto("p-form", false); await salvar();
+ok("caixinha não entra no saldo da conta", (await t.numero(".saldo .valor")) === naConta && (await t.numero("#guardado")) === 1200);
+const despesasAntes = total("despesa");
+await p.click("[data-modo=guardar]"); await p.fill("dialog [name=valor]", "300"); await p.selectOption("dialog [name=de]", { label: "Corrente" }); await salvar();
+ok("guardar sai da conta e entra na caixinha, sem virar despesa", (await t.numero(".saldo .valor")) === naConta - 300 && (await t.numero("#guardado")) === 1500 && total("despesa") === despesasAntes);
+await p.click("[data-modo=resgatar]"); await p.fill("dialog [name=valor]", "100"); await p.selectOption("dialog [name=para]", { label: "Corrente" }); await salvar();
+ok("resgatar volta para a conta", (await t.numero(".saldo .valor")) === naConta - 200 && (await t.numero("#guardado")) === 1400);
+await p.click('[data-acao=editar-conta]:has-text("Praia")'); ok("edição mostra o saldo atual", (await p.inputValue("dialog [name=guardado]")) === "1400,00");
+await p.fill("dialog [name=guardado]", "1412,50"); await salvar();
+ok("rendimento corrige só a caixinha", (await t.numero("#guardado")) === 1412.5 && (await t.numero(".saldo .valor")) === naConta - 200);
+await t.foto("p-contas");
+await p.click(".menu .novo"); ok("caixinha não aparece como forma de pagamento", !(await p.locator("dialog [name=conta]").textContent()).includes("Praia")); await p.click("dialog [data-fechar]");
+
 // Mudar o fechamento não mexe nas faturas gravadas
 const fotoFaturas = () => banco.lancamentos.map((l) => l.fatura_mes).join(), antes = fotoFaturas();
 await ir("contas"); await p.click(`[data-acao=editar-conta][data-id="${k}"]`); await p.selectOption("dialog [name=fecha]", "10"); await salvar();
 ok("mudar o fechamento preserva as faturas", fotoFaturas() === antes);
-await p.click(`[data-acao=editar-conta][data-id="${k}"]`); ok("dívida inicial preservada na edição", (await p.inputValue("dialog [name=saldo]")) === "200,00"); await p.selectOption("dialog [name=fecha]", "25"); await salvar();
+await p.click(`[data-acao=editar-conta][data-id="${k}"]`); await p.selectOption("dialog [name=fecha]", "25"); await salvar();
+const inter = () => banco.contas.find((c) => c.nome === "Inter");
+await p.click("[data-tipo=cartao][data-acao=nova-conta]"); await p.fill("dialog [name=nome]", "Inter"); await p.selectOption("dialog [name=fecha]", "19"); await p.selectOption("dialog [name=vence]", "25"); await p.fill("dialog [name=limite]", "2850");
+await p.fill('dialog [data-mes="2026-12"]', "300"); await p.fill('dialog [data-mes="2027-01"]', "400");
+ok("limite usado acompanha as faturas", (await p.inputValue("dialog [name=usado]")) === "700,00");
+await p.fill("dialog [name=usado]", "600"); await p.click("dialog .principal"); ok("recusa limite usado menor que as faturas", await p.locator("dialog[open]").count() === 1);
+await p.fill("dialog [name=usado]", "1500"); await p.click("dialog summary"); await p.fill('dialog [data-mes="2027-02"]', "350");
+ok("mostra o que falta distribuir", (await p.locator("[data-resumo]").textContent()).includes("450,00")); await t.foto("i-form"); await salvar();
+ok("guarda as parcelas antigas", JSON.stringify(inter().faturas_iniciais) === '{"2026-12":300,"2027-01":400,"2027-02":350}' && inter().saldo_inicial === -450);
+const cartaoInter = p.locator('.folha:has(h2:text-is("Inter"))'); await t.foto("i-contas");
+ok("cartão mostra usado e disponível", /Limite usado\s*R\$\s1\.500,00/.test(await cartaoInter.textContent()) && /1\.350,00 de/.test(await cartaoInter.textContent()));
+await p.click(`[data-acao=editar-conta][data-id="${inter().id}"]`); await salvar();
+ok("salvar de novo não muda nada", inter().saldo_inicial === -450 && inter().faturas_iniciais["2027-01"] === 400);
+await lancar({ valor: "90", data: "2026-12-22", conta: "Inter", descricao: "Nova" }); await salvar();
+await ir(`fatura/${inter().id}/2027-01`); ok("compra nova soma às parcelas antigas", (await t.numero(".saldo .valor")) === 490);
 
 await p.clock.setFixedTime(new Date("2027-01-03T15:00:00-03:00")); await ir("mes"); await p.click('.menu .ir-mes'); await p.evaluate(() => document.querySelector("[data-acao=hoje]")?.click()); await p.waitForTimeout(80);
 ok("avisa a fatura que vai vencer", (await p.locator(".avisos").textContent()).includes("Vence em 05/01")); await t.foto("c-aviso", false);

@@ -1,8 +1,8 @@
 import {
   isoLocal, iso, diasNoMes, somarMeses, somarMesAno, soma, lerValor, dividir, converterPlanilha, mesmoNome,
   resumo, porDia as gastoPorDia, comparar, saldoConta, datasDaFatura, faturaDe, inicioDoCiclo, marcarFaturas,
-  fatura, faturasDoCartao, limiteDisponivel, planejarRestauracao,
-} from "./calculos.js?v=4";
+  fatura, faturasDoCartao, limiteDisponivel, limiteUsado, faturasAjustaveis, ajustarComBanco, planejarRestauracao,
+} from "./calculos.js?v=5";
 
 // Chave pública: quem protege os dados são as regras por usuário no banco (RLS).
 const SUPABASE_URL = "https://vsbwjxleruixyfsrbjmq.supabase.co";
@@ -44,6 +44,7 @@ const receitas = (ls) => ls.filter((l) => l.tipo === "receita");
 const conta = (id) => E.contas.find((c) => c.id === id);
 const cartoes = () => E.contas.filter((c) => c.tipo === "cartao");
 const correntes = () => E.contas.filter((c) => c.tipo === "conta");
+const caixinhas = () => E.contas.filter((c) => c.tipo === "caixinha");
 const dataCurta = (d) => `${d.slice(8)}/${d.slice(5, 7)}${d.slice(0, 4) === hoje().slice(0, 4) ? "" : `/${d.slice(0, 4)}`}`;
 const faturasDe = (c) => faturasDoCartao(c, E.lancamentos, E.transferencias, hoje());
 // "#fatura/<cartão>/<mês>" mantém o botão voltar funcionando dentro das faturas.
@@ -342,23 +343,37 @@ function telaAjustes() {
 }
 
 function telaContas() {
-  const contas = correntes().map((c) => ({ c, saldo: saldoConta(c, E.lancamentos, E.transferencias, hoje()) }));
-  const comSaldo = contas.filter((x) => x.saldo != null), total = soma(comSaldo.map((x) => ({ valor: x.saldo })));
+  const saldos = (cs) => cs.map((c) => ({ c, saldo: saldoConta(c, E.lancamentos, E.transferencias, hoje()) }));
+  const somar = (xs) => soma(xs.map((x) => ({ valor: x.saldo ?? 0 })));
+  const contas = saldos(correntes()), potes = saldos(caixinhas());
+  const comSaldo = contas.filter((x) => x.saldo != null), total = somar(contas), guardado = somar(potes);
+  const lista = (xs) => `<ul class="lista">${xs.map(({ c, saldo }) => `<li><button class="item" data-acao="editar-conta" data-id="${c.id}"><span><b>${esc(c.nome)}</b>${saldo == null ? '<span class="fraco">Toque para informar o saldo</span>' : ""}</span><span class="num ${saldo < 0 ? "alerta" : ""}">${saldo == null ? "" : R(saldo)}</span></button></li>`).join("")}</ul>`;
   const cartao = (c) => {
-    const fs = faturasDe(c), livre = limiteDisponivel(c, fs), aberta = faturaDe(c, hoje());
+    const fs = faturasDe(c), usado = limiteUsado(c, fs), livre = limiteDisponivel(c, fs), aberta = faturaDe(c, hoje());
     const mostrar = fs.filter((f) => f.mes === aberta || (f.falta > 0 && f.mes < aberta));
+    const proximas = fs.filter((f) => f.mes > aberta && f.falta > 0), futuro = soma(proximas.map((f) => ({ valor: f.falta }))) - c.saldo_inicial;
     const uso = c.limite ? Math.min(Math.max((c.limite - livre) / c.limite, 0), 1) * 100 : 0;
     return `<section class="folha"><header><h2>${esc(c.nome)}</h2><button class="link" data-acao="editar-conta" data-id="${c.id}">Editar</button></header>
       <ul class="lista">${mostrar.map((f) => `<li><a class="item" href="#fatura/${c.id}/${f.mes}"><span><b>Fatura de ${MESES[+f.mes.slice(5) - 1].toLowerCase()}</b>
         <span class="${f.situacao === "vencida" ? "alerta" : "fraco"}">${f.situacao === "aberta" ? `Aberta, fecha em ${dataCurta(f.fechamento)}` : f.situacao === "vencida" ? `Venceu em ${dataCurta(f.vencimento)}` : f.situacao === "paga" ? "Paga" : `Fechada, vence em ${dataCurta(f.vencimento)}`}</span></span><span class="num">${R(f.situacao === "paga" ? f.total : f.falta)}</span></a></li>`).join("")}</ul>
-      ${c.limite ? `<div class="limite"><div class="linha"><span>Limite disponível</span><span class="num ${livre < 0 ? "alerta" : ""}">${R(livre)}</span></div><div class="trilho ${livre < 0 ? "passou" : ""}"><i style="width:${uso}%"></i></div><span class="fraco">de ${R0(c.limite)}, contando parcelas futuras</span></div>` : ""}</section>`;
+      <div class="limite">${futuro > 0 ? `<div class="linha"><span>Próximas faturas</span><span class="num">${R(futuro)}</span></div>
+        <p class="fraco">${[...proximas.slice(0, 6).map((f) => `${MESES[+f.mes.slice(5) - 1].slice(0, 3)} ${R(f.falta)}`), ...(proximas.length > 6 ? [`mais ${proximas.length - 6} meses`] : []), ...(c.saldo_inicial < 0 ? [`${R(-c.saldo_inicial)} sem mês definido`] : [])].join(", ")}</p>` : ""}
+        <div class="linha"><span>Limite usado</span><span class="num">${R(usado)}</span></div>
+        ${c.limite ? `<div class="trilho ${livre < 0 ? "passou" : ""}"><i style="width:${uso}%"></i></div>
+        <div class="linha"><span>Disponível</span><span class="num ${livre < 0 ? "alerta" : ""}">${R(livre)} de ${R0(c.limite)}</span></div>` : ""}</div>
+      ${usado ? "" : `<button class="botao" data-acao="editar-conta" data-id="${c.id}">Informar fatura e limite usado</button>`}</section>`;
   };
   const ts = E.transferencias.slice(0, 15);
   return `<header class="topo"><h1>Contas</h1>${ATALHO_AJUSTES}</header>
-    ${comSaldo.length ? `<section class="saldo"><p>Disponível hoje</p><p class="valor ${total < 0 ? "alerta" : ""}">${R(total)}</p>${comSaldo.length < contas.length ? '<p class="frase">Só entram as contas com saldo informado.</p>' : ""}</section>` : ""}
+    ${comSaldo.length || potes.length ? `<section class="saldo"><p>Na conta</p><p class="valor ${total < 0 ? "alerta" : ""}">${R(total)}</p>
+      ${potes.length ? `<dl class="separado"><div><dt>Em caixinhas</dt><dd class="num" id="guardado">${R(guardado)}</dd></div><div><dt>Tudo junto</dt><dd class="num">${R(total + guardado)}</dd></div></dl>` : ""}
+      ${comSaldo.length < contas.length ? '<p class="frase">Só entram as contas com saldo informado.</p>' : ""}</section>` : ""}
     <div class="grade duas"><div class="grade">
       <section class="folha"><header><h2>Contas</h2><button class="link" data-acao="nova-conta" data-tipo="conta">Nova conta</button></header>
-        ${contas.length ? `<ul class="lista">${contas.map(({ c, saldo }) => `<li><button class="item" data-acao="editar-conta" data-id="${c.id}"><span><b>${esc(c.nome)}</b>${saldo == null ? '<span class="fraco">Toque para informar o saldo</span>' : ""}</span><span class="num ${saldo < 0 ? "alerta" : ""}">${saldo == null ? "" : R(saldo)}</span></button></li>`).join("")}</ul>` : '<p class="fraco">Cadastre a conta onde seu dinheiro fica e informe o saldo de hoje.</p>'}</section>
+        ${contas.length ? lista(contas) : '<p class="fraco">Cadastre a conta onde seu dinheiro fica e informe o saldo de hoje.</p>'}</section>
+      <section class="folha"><header><h2>Caixinhas</h2><button class="link" data-acao="nova-conta" data-tipo="caixinha">Nova caixinha</button></header>
+        ${potes.length ? lista(potes) : '<p class="fraco">Dinheiro guardado para um objetivo. Fica separado do que está na conta.</p>'}
+        ${potes.length && contas.length ? '<div class="acoes"><button class="botao" data-acao="transferir" data-modo="guardar">Guardar</button><button class="botao" data-acao="transferir" data-modo="resgatar">Resgatar</button></div>' : ""}</section>
       <section class="folha"><header><h2>Transferências e pagamentos</h2>${correntes().length > 1 ? '<button class="link" data-acao="transferir">Transferir</button>' : ""}</header>
         ${ts.length ? `<ul class="lista">${ts.map(itemTransferencia).join("")}</ul>` : '<p class="fraco">Mover dinheiro entre contas ou pagar uma fatura não conta como despesa.</p>'}</section>
     </div><div class="grade">${cartoes().map(cartao).join("")}
@@ -366,7 +381,7 @@ function telaContas() {
 }
 function itemTransferencia(t) {
   const de = t.de_conta_id ? nomeConta(t.de_conta_id) : "conta não informada";
-  const nome = t.fatura_mes ? `Fatura ${nomeConta(t.para_conta_id)}, ${MESES[+t.fatura_mes.slice(5, 7) - 1].toLowerCase()}` : `Para ${nomeConta(t.para_conta_id)}`;
+  const nome = t.fatura_mes ? `Fatura ${nomeConta(t.para_conta_id)}, ${MESES[+t.fatura_mes.slice(5, 7) - 1].toLowerCase()}` : conta(t.para_conta_id)?.tipo === "caixinha" ? `Guardado em ${nomeConta(t.para_conta_id)}` : conta(t.de_conta_id)?.tipo === "caixinha" ? `Resgatado para ${nomeConta(t.para_conta_id)}` : `Para ${nomeConta(t.para_conta_id)}`;
   return `<li class="item"><span><b>${esc(nome)}</b><span class="fraco">${dataCurta(t.data)}, de ${esc(de)}</span></span><span class="fim"><span class="num">${R(t.valor)}</span><button class="icone" data-acao="apagar-transferencia" data-id="${t.id}" aria-label="Excluir">${svg("lixo")}</button></span></li>`;
 }
 function telaFatura() {
@@ -383,7 +398,7 @@ function telaFatura() {
     <section class="saldo"><p>Fatura ${esc(c.nome)}</p><p class="valor">${R(f.total)}</p><p class="frase">${texto}</p>
       ${f.falta > 0 ? '<button class="botao principal" data-acao="pagar">Registrar pagamento</button>' : ""}</section>
     <div class="grade duas"><section class="folha"><header><h2>Compras</h2></header>
-      ${f.compras.length || f.anterior ? `<ul class="lista">${f.compras.map((l) => itemLista(l, true)).join("")}${f.anterior ? `<li class="item"><span><b>Já devia antes</b><span class="fraco">Informado no cadastro do cartão</span></span><span class="num">${R(f.anterior)}</span></li>` : ""}</ul>` : '<p class="fraco">Nenhuma compra nesta fatura.</p>'}</section>
+      ${f.compras.length || f.anterior ? `<ul class="lista">${f.compras.map((l) => itemLista(l, true)).join("")}${f.anterior ? `<li class="item"><span><b>Compras anteriores ao app</b><span class="fraco">Informado no cadastro do cartão</span></span><span class="num">${R(f.anterior)}</span></li>` : ""}</ul>` : '<p class="fraco">Nenhuma compra nesta fatura.</p>'}</section>
     <section class="folha"><header><h2>Pagamentos</h2></header>${f.pagamentos.length ? `<ul class="lista">${f.pagamentos.map(itemTransferencia).join("")}</ul>` : '<p class="fraco">Nenhum pagamento registrado.</p>'}</section></div>`;
 }
 
@@ -426,7 +441,7 @@ function formulario(l = null) {
   let escolheu = Boolean(l);
 
   const montarContas = (sel) => {
-    const opcoes = f.tipo.value === "receita" ? correntes() : E.contas;
+    const opcoes = E.contas.filter((c) => c.tipo === "conta" || (c.tipo === "cartao" && f.tipo.value === "despesa") || (c.tipo === "caixinha" && c.id === l?.conta_id));
     f.conta.innerHTML = `<option value="">Não informar</option>${opcoes.map((c) => `<option value="${c.id}">${esc(c.nome)}</option>`).join("")}`;
     f.conta.value = opcoes.some((c) => c.id === sel) ? sel : "";
   };
@@ -515,39 +530,105 @@ function formulario(l = null) {
 function formularioConta(c = null, tipoNovo = "conta") {
   const cartaoAntigo = c?.tipo === "cartao", ini = c ?? { tipo: tipoNovo, nome: "", saldo_inicial: 0 };
   const dias = (sel) => `<option value="">Dia</option>${Array.from({ length: 31 }, (_, i) => `<option ${i + 1 === sel ? "selected" : ""}>${i + 1}</option>`).join("")}`;
-  abrirDialogo(`<form><header><h2 id="dialogo-titulo">${c ? `Editar ${esc(c.nome)}` : tipoNovo === "cartao" ? "Novo cartão" : "Nova conta"}</h2><button type="button" class="icone" data-fechar aria-label="Fechar">${svg("fechar")}</button></header>
-    ${cartaoAntigo ? '<input type="hidden" name="tipo" value="cartao">' : `<div class="segmentos" role="radiogroup" aria-label="Tipo">${[["conta", "Conta"], ["cartao", "Cartão de crédito"]].map(([v, n]) => `<label><input type="radio" name="tipo" value="${v}" ${v === ini.tipo ? "checked" : ""}><span>${n}</span></label>`).join("")}</div>`}
+  abrirDialogo(`<form><header><h2 id="dialogo-titulo">${c ? `Editar ${esc(c.nome)}` : { cartao: "Novo cartão", caixinha: "Nova caixinha", conta: "Nova conta" }[tipoNovo]}</h2><button type="button" class="icone" data-fechar aria-label="Fechar">${svg("fechar")}</button></header>
+    ${cartaoAntigo ? '<input type="hidden" name="tipo" value="cartao">' : `<div class="segmentos" role="radiogroup" aria-label="Tipo">${[["conta", "Conta"], ["caixinha", "Caixinha"], ["cartao", "Cartão"]].map(([v, n]) => `<label><input type="radio" name="tipo" value="${v}" ${v === ini.tipo ? "checked" : ""}><span>${n}</span></label>`).join("")}</div>`}
     <label class="campo"><span>Nome</span><input name="nome" maxlength="60" value="${esc(ini.nome)}" required></label>
     <div class="dupla" data-cartao><label class="campo"><span>Fecha no dia</span><select name="fecha">${dias(c?.dia_fechamento)}</select></label><label class="campo"><span>Vence no dia</span><select name="vence">${dias(c?.dia_vencimento)}</select></label></div>
     <label class="campo" data-cartao><span>Limite, se quiser acompanhar</span><input name="limite" inputmode="decimal" placeholder="0,00" value="${editavel(c?.limite)}"></label>
-    <div class="dupla"><label class="campo"><span>Acompanhar desde</span><input name="desde" type="date" value="${c?.acompanhar_desde ?? hoje()}"></label>
-      <label class="campo"><span data-rotulo></span><input name="saldo" inputmode="decimal" placeholder="0,00" value="${c?.acompanhar_desde ? editavel(Math.abs(ini.saldo_inicial)).replace(/^/, !cartaoAntigo && ini.saldo_inicial < 0 ? "-" : "") : ""}"></label></div>
+    <label class="campo" data-so-caixinha><span>Quanto tem guardado hoje</span><input name="guardado" inputmode="decimal" placeholder="0,00" value="${c?.acompanhar_desde && !cartaoAntigo ? editavel(saldoConta(c, E.lancamentos, E.transferencias, hoje())) : ""}"></label>
+    <div class="dupla" data-inicio><label class="campo"><span>Acompanhar desde</span><input name="desde" type="date" value="${c?.acompanhar_desde ?? hoje()}"></label>
+      <label class="campo" data-so-conta><span>Saldo nesse dia</span><input name="saldo" inputmode="decimal" placeholder="0,00" value="${c?.acompanhar_desde && !cartaoAntigo ? editavel(ini.saldo_inicial) : ""}"></label></div>
     <p class="fraco" data-ajuda></p>
+    <fieldset data-banco hidden><legend>Como está no app do banco</legend>
+      <p class="fraco">Copie os valores que o banco mostra. O app desconta o que você já lançou, então nada conta duas vezes.</p>
+      <div class="dupla" data-atuais></div>
+      <label class="campo"><span>Limite já usado, no total</span><input name="usado" inputmode="decimal" placeholder="0,00"></label>
+      <details><summary>Parcelas das próximas faturas</summary><div class="dupla" data-proximas></div></details>
+      <p class="fraco" data-resumo></p></fieldset>
     <div class="acoes">${c ? '<button type="button" class="botao perigo" id="excluir-conta">Excluir</button>' : ""}<button class="botao principal">Salvar</button></div></form>`);
   const f = dialogo.querySelector("form");
-  let mexeuData = Boolean(c?.acompanhar_desde);
+  let mexeuData = Boolean(c?.acompanhar_desde), mexeuUsado = false, diasMontados = "";
+  const zero = (t) => /^0*([.,]0*)?$/.test(t.trim());
+  // O cartão como ficaria com o que está no formulário, já com as compras marcadas nas faturas.
+  const rascunho = () => {
+    const k = { ...(cartaoAntigo ? c : {}), id: c?.id ?? "novo", saldo_inicial: cartaoAntigo ? c.saldo_inicial : 0, faturas_iniciais: cartaoAntigo ? c.faturas_iniciais : {}, limite: lerValor(f.limite.value), dia_fechamento: +f.fecha.value, dia_vencimento: +f.vence.value, acompanhar_desde: f.desde.value };
+    return { k, ls: marcarFaturas(k, E.lancamentos.filter((l) => l.conta_id === k.id && l.tipo === "despesa")) };
+  };
+  const camposFatura = () => [...f.querySelectorAll("[data-mes]")];
+  const calcular = (usado) => {
+    const { k, ls } = rascunho();
+    return ajustarComBanco(k, ls, E.transferencias, hoje(), Object.fromEntries(camposFatura().map((x) => [x.dataset.mes, lerValor(x.value) ?? 0])), usado);
+  };
+  const lerUsado = () => (zero(f.usado.value) ? null : lerValor(f.usado.value));
+  function montarBanco() {
+    const { k, ls } = rascunho(), { aberta, meses } = faturasAjustaveis(k, hoje());
+    const campo = (mes) => {
+      const x = fatura(k, mes, ls, E.transferencias, hoje()), nome = MESES[+mes.slice(5) - 1];
+      const rotulo = mes > aberta ? `${nome.slice(0, 3)} ${mes.slice(0, 4)}` : `Fatura ${mes === aberta ? "atual" : "fechada"}, vence ${x.vencimento.slice(8)}/${mes.slice(5)}`;
+      return `<label class="campo"><span>${rotulo}</span><input data-mes="${mes}" inputmode="decimal" placeholder="0,00" value="${x.total > 0 ? editavel(x.total) : ""}"></label>`;
+    };
+    f.querySelector("[data-atuais]").innerHTML = meses.filter((m) => m <= aberta).map(campo).join("");
+    f.querySelector("[data-proximas]").innerHTML = meses.filter((m) => m > aberta).map(campo).join("");
+    const usado = limiteUsado(k, faturasDoCartao(k, ls, E.transferencias, hoje()));
+    f.usado.value = usado > 0 ? editavel(usado) : "";
+    mexeuUsado = k.saldo_inicial < 0;
+  }
   const ajustar = () => {
-    const k = f.tipo.value === "cartao";
+    const pote = f.tipo.value === "caixinha", k = f.tipo.value === "cartao", pronto = k && f.fecha.value && f.vence.value;
     f.querySelectorAll("[data-cartao]").forEach((x) => { x.hidden = !k; });
+    f.querySelector("[data-so-conta]").hidden = k;
+    f.querySelector("[data-so-caixinha]").hidden = !pote;
+    f.querySelector("[data-inicio]").hidden = pote;
     f.fecha.required = f.vence.required = f.desde.required = k;
-    if (k && f.fecha.value && !mexeuData) f.desde.value = inicioDoCiclo({ dia_fechamento: +f.fecha.value }, hoje());
-    f.querySelector("[data-rotulo]").textContent = k ? "Já devia nesse dia" : "Saldo nesse dia";
-    f.querySelector("[data-ajuda]").textContent = k ? "As compras a partir dessa data entram nas faturas. As anteriores ficam só no histórico. O que você já devia entra na primeira fatura."
-      : "Use o saldo do começo desse dia. O app soma e desconta o que você lançar nesta conta a partir dele. Vazio, a conta fica sem saldo.";
+    const inicio = k && f.fecha.value ? inicioDoCiclo({ dia_fechamento: +f.fecha.value }, hoje()) : null;
+    if (inicio && !mexeuData) f.desde.value = inicio;
+    f.querySelector("[data-ajuda]").innerHTML = pote ? "Rendeu? É só corrigir o valor aqui. Para guardar ou resgatar, use os botões da tela Contas."
+      : !k ? "Use o saldo do começo desse dia. O app soma e desconta o que você lançar nesta conta a partir dele. Vazio, a conta fica sem saldo."
+      : inicio && f.desde.value > inicio ? `<span class="alerta">A fatura atual começou em ${dataCurta(inicio)}. Com essa data, compras lançadas antes de ${dataCurta(f.desde.value)} ficam fora dela.</span>`
+      : "As compras a partir dessa data entram nas faturas. As anteriores ficam só no histórico.";
+    f.querySelector("[data-banco]").hidden = !pronto;
+    if (!pronto || !f.desde.value) return;
+    const chave = [f.fecha.value, f.vence.value, f.desde.value].join();
+    if (chave !== diasMontados) { diasMontados = chave; montarBanco(); }
+    const { somaFaturas } = calcular(null);
+    if (!mexeuUsado) f.usado.value = somaFaturas > 0 ? editavel(somaFaturas) : "";
+    const r = calcular(lerUsado());
+    f.querySelector("[data-resumo]").textContent = r.semFatura > 0 ? `${R(r.semFatura)} do limite usado ainda sem fatura definida. Preencha as próximas faturas para o app saber quando cada parcela vence.` : "";
+    f.querySelector("[data-resumo]").hidden = !(r.semFatura > 0);
   };
   ajustar();
-  f.addEventListener("input", (ev) => { ev.target.setCustomValidity?.(""); if (ev.target.name === "desde") mexeuData = true; ajustar(); });
+  f.addEventListener("input", (ev) => {
+    f.querySelectorAll("input").forEach((x) => x.setCustomValidity(""));
+    if (ev.target.name === "desde") mexeuData = true;
+    if (ev.target.name === "usado") mexeuUsado = true;
+    ajustar();
+  });
   f.querySelector("#excluir-conta")?.addEventListener("click", () => excluirItem("contas", c));
   f.addEventListener("submit", (ev) => {
     ev.preventDefault();
     const k = f.tipo.value === "cartao", texto = f.saldo.value.trim(), negativo = !k && /^[-−]/.test(texto), numero = lerValor(texto.replace(/^[-−]/, ""));
-    const invalido = (campo) => { campo.setCustomValidity("Digite um valor como 1.250,00, ou deixe vazio."); campo.reportValidity(); };
-    if (texto && !/^[-−]?0*([.,]0*)?$/.test(texto) && !numero) return invalido(f.saldo);
+    const invalido = (campo, texto = "Digite um valor como 1.250,00, ou deixe vazio.") => { const d = campo.closest("details"); if (d) d.open = true; campo.setCustomValidity(texto); campo.reportValidity(); };
+    const pote = f.tipo.value === "caixinha";
+    if (pote && !zero(f.guardado.value) && !lerValor(f.guardado.value)) return invalido(f.guardado);
+    if (!k && !pote && texto && !/^[-−]?0*([.,]0*)?$/.test(texto) && !numero) return invalido(f.saldo);
     if (k && f.limite.value.trim() && !lerValor(f.limite.value)) return invalido(f.limite);
+    let divida = { faturas_iniciais: {}, saldo_inicial: 0 };
+    if (k) {
+      const ruim = [...camposFatura(), f.usado].find((x) => !zero(x.value) && !lerValor(x.value));
+      if (ruim) return invalido(ruim);
+      divida = calcular(lerUsado());
+      if (divida.excesso.length) return invalido(f.querySelector(`[data-mes="${divida.excesso[0].mes}"]`), `Você já lançou ${R(divida.excesso[0].lancado)} nesta fatura. O total não pode ser menor.`);
+      if (lerUsado() != null && divida.semFatura < 0) return invalido(f.usado, `As faturas somam ${R(divida.somaFaturas)}. O limite usado não pode ser menor.`);
+    }
     const campos = {
-      tipo: f.tipo.value, nome: f.nome.value.trim(), acompanhar_desde: k || texto ? f.desde.value || null : null, saldo_inicial: (k || negativo ? -1 : 1) * (numero ?? 0) || 0,
+      faturas_iniciais: divida.faturas_iniciais, tipo: f.tipo.value, nome: f.nome.value.trim(), acompanhar_desde: k || texto ? f.desde.value || null : null, saldo_inicial: k ? divida.saldo_inicial : (negativo ? -1 : 1) * (numero ?? 0) || 0,
       limite: k ? lerValor(f.limite.value) : null, dia_fechamento: k ? +f.fecha.value : null, dia_vencimento: k ? +f.vence.value : null,
     };
+    if (pote) {
+      // Guarda o ponto de partida que faz o saldo de hoje bater com o valor informado.
+      const desde = c?.acompanhar_desde ?? hoje(), movimento = c ? saldoConta({ ...c, saldo_inicial: 0, acompanhar_desde: desde }, E.lancamentos, E.transferencias, hoje()) : 0;
+      Object.assign(campos, { acompanhar_desde: desde, saldo_inicial: Math.round(((lerValor(f.guardado.value) ?? 0) - movimento) * 100) / 100 });
+    }
     executar(ev.submitter, async () => {
       const salva = await ok(c ? sb.from("contas").update(campos).eq("id", c.id).select().single() : sb.from("contas").insert(campos).select().single());
       if (k && c) await atualizarFaturas(salva);
@@ -563,12 +644,14 @@ async function atualizarFaturas(cartao) {
   });
   for (const [fatura_mes, ids] of porMes) await emLotes(ids, (parte) => ok(sb.from("lancamentos").update({ fatura_mes }).in("id", parte)), 100);
 }
-function formularioTransferencia(pagar = null) {
+function formularioTransferencia(pagar = null, modo = "") {
   const op = (c, sel) => `<option value="${c.id}" ${c.id === sel ? "selected" : ""}>${esc(c.nome)}</option>`, contas = correntes();
-  abrirDialogo(`<form><header><h2 id="dialogo-titulo">${pagar ? `Pagar fatura ${esc(pagar.cartao.nome)}` : "Transferir entre contas"}</h2><button type="button" class="icone" data-fechar aria-label="Fechar">${svg("fechar")}</button></header>
+  const origem = modo === "resgatar" ? caixinhas() : contas, destino = modo === "guardar" ? caixinhas() : contas;
+  const titulo = { guardar: "Guardar em caixinha", resgatar: "Resgatar de caixinha" }[modo] ?? "Transferir entre contas";
+  abrirDialogo(`<form><header><h2 id="dialogo-titulo">${pagar ? `Pagar fatura ${esc(pagar.cartao.nome)}` : titulo}</h2><button type="button" class="icone" data-fechar aria-label="Fechar">${svg("fechar")}</button></header>
     <label class="campo valor-grande"><span>Valor em reais</span><input name="valor" inputmode="decimal" autocomplete="off" placeholder="0,00" value="${pagar ? editavel(pagar.falta) : ""}" required></label>
-    <div class="dupla"><label class="campo"><span>Saiu de</span><select name="de">${pagar ? '<option value="">Não informar</option>' : ""}${contas.map((c) => op(c, contas[0]?.id)).join("")}</select></label>
-      ${pagar ? "" : `<label class="campo"><span>Foi para</span><select name="para">${contas.map((c) => op(c, contas[1]?.id)).join("")}</select></label>`}
+    <div class="dupla"><label class="campo"><span>Saiu de</span><select name="de">${pagar ? '<option value="">Não informar</option>' : ""}${origem.map((c) => op(c, origem[0]?.id)).join("")}</select></label>
+      ${pagar ? "" : `<label class="campo"><span>Foi para</span><select name="para">${destino.map((c) => op(c, destino[modo ? 0 : 1]?.id)).join("")}</select></label>`}
       <label class="campo"><span>Data</span><input name="data" type="date" value="${hoje()}" required></label></div>
     <p class="fraco">${pagar ? "Se pagar só uma parte, a fatura mostra quanto falta. Juros e multa você lança como despesa." : "Não conta como receita nem como despesa."}</p>
     <div class="acoes"><button class="botao principal">Salvar</button></div></form>`);
@@ -708,7 +791,7 @@ app.addEventListener("click", async (ev) => {
   if (acao === "apagar-categoria") excluirItem("categorias", E.categorias.find((c) => c.id === id));
   if (acao === "nova-conta") formularioConta(null, el.dataset.tipo);
   if (acao === "editar-conta") formularioConta(conta(id));
-  if (acao === "transferir") formularioTransferencia();
+  if (acao === "transferir") formularioTransferencia(null, el.dataset.modo);
   if (acao === "pagar") { const c = conta(partes()[1]); formularioTransferencia({ cartao: c, ...fatura(c, partes()[2] ?? faturaDe(c, hoje()), E.lancamentos, E.transferencias, hoje()) }); }
   if (acao === "apagar-transferencia") {
     const t = E.transferencias.find((x) => x.id === id);

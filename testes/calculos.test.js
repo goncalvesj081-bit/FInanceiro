@@ -86,12 +86,30 @@ test("situação da fatura, pagamento parcial, a mais e estorno", () => {
   equal(f([l(100), l(-20)], [pg(100)], "2027-02-01").falta, -20);
   equal(f([], [], "2027-02-01").situacao, "fechada");
 });
-test("dívida inicial entra só na primeira fatura e o limite considera parcelas futuras", () => {
-  const k = cartao({ saldo_inicial: -200, acompanhar_desde: "2026-12-01" });
+test("parcelas antigas entram na fatura informada e o limite considera as futuras", () => {
+  const k = cartao({ faturas_iniciais: { "2027-01": 200 } });
   const ls = [1, 2, 3].map((n) => desp("2026-12-10", 100, { fatura_mes: `2027-0${n}-01` })), ts = [{ valor: 300, data: "2027-01-05", para_conta_id: "k", fatura_mes: "2027-01-01" }];
   const fs = c.faturasDoCartao(k, ls, ts, "2026-12-22");
   deepEqual(fs.map((f) => f.total), [300, 100, 100]);
   equal(c.limiteDisponivel(k, fs), 800);
+});
+test("ajustar com o banco desconta o que já foi lançado e pode ser repetido", () => {
+  const k = cartao({ faturas_iniciais: {} }), ls = [desp("2026-12-10", 120, { fatura_mes: "2027-01-01" })], hoje = "2026-12-22";
+  const a = c.ajustarComBanco(k, ls, [], hoje, { "2027-01": 500, "2027-02": 100, "2027-03": 0 }, 900);
+  deepEqual([a.faturas_iniciais, a.saldo_inicial], [{ "2027-01": 380, "2027-02": 100 }, -300]);
+  const novo = { ...k, ...a }, fs = c.faturasDoCartao(novo, ls, [], hoje);
+  deepEqual([fs[0].total, c.limiteUsado(novo, fs), c.limiteDisponivel(novo, fs)], [500, 900, 100]);
+  const b = c.ajustarComBanco(novo, ls, [], hoje, { "2027-01": 500, "2027-02": 100 }, 900);
+  deepEqual([b.faturas_iniciais, b.saldo_inicial], [a.faturas_iniciais, -300]);
+  equal(c.ajustarComBanco(k, ls, [], hoje, { "2027-01": 50 }).excesso[0].lancado, 120);
+  ok(c.ajustarComBanco(k, ls, [], hoje, { "2027-01": 500 }, 400).semFatura < 0);
+  const pg = [{ data: hoje, valor: 200, para_conta_id: "k", fatura_mes: "2027-01-01" }];
+  equal(c.ajustarComBanco(novo, ls, pg, hoje, { "2027-01": 500, "2027-02": 100 }, 700).saldo_inicial, -300);
+});
+test("fatura fechada que ainda não venceu também pode ser informada", () => {
+  const r = c.faturasAjustaveis(cartao({ dia_fechamento: 19, dia_vencimento: 25 }), "2026-12-22", 3);
+  deepEqual(r, { aberta: "2027-01", meses: ["2026-12", "2027-01", "2027-02"] });
+  deepEqual(c.faturasAjustaveis(cartao({ dia_fechamento: 19, dia_vencimento: 25 }), "2026-12-26", 2).meses, ["2027-01", "2027-02"]);
 });
 test("exemplo da auditoria: orçamento, faturas e caixa somam o mesmo", () => {
   const k = cartao(), ls = c.marcarFaturas(k, c.dividir(300, 3).map((v, i) => desp(c.somarMeses("2026-12-20", i), v, { grupo_id: "g", parcela: i + 1 })));

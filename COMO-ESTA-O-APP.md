@@ -27,7 +27,9 @@ Situação em 22/12/2026.
 
 ### Contas, cartões e faturas
 - Saldo de cada conta e o total disponível hoje, a partir de um saldo que você informa.
+- Caixinhas separadas do dinheiro da conta, com guardar e resgatar. Nada disso conta como despesa.
 - Cartão com dia de fechamento, dia de vencimento e limite.
+- Fatura atual, limite usado e parcelas de compras anteriores ao app, copiados do banco.
 - Cada compra no cartão entra na fatura certa, e dá para mover para outra.
 - Compra no dia do fechamento vai para a próxima fatura.
 - Parcelas entram em faturas seguidas.
