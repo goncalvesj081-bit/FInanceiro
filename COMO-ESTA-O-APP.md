@@ -61,7 +61,7 @@ A lista de arquivos e as instruções para mexer no código estão no [README](R
 ## O que falta confirmar no uso real
 
 - [ ] Site URL preenchido no Supabase
-- [ ] Criar a conta e confirmar pelo e-mail
+- [x] Criar a conta e confirmar pelo e-mail
 - [ ] Recuperar a senha
 - [ ] Importar a planilha e comparar o total de um mês
 
