@@ -1,4 +1,4 @@
-import { isoLocal, iso, diasNoMes, somarMeses, somarMesAno, soma, lerValor, dividir, converterPlanilha } from "./calculos.js";
+import { isoLocal, iso, diasNoMes, somarMeses, somarMesAno, soma, lerValor, dividir, converterPlanilha } from "./calculos.js?v=3";
 
 // Chave pública: quem protege os dados são as regras por usuário no banco (RLS).
 const SUPABASE_URL = "https://vsbwjxleruixyfsrbjmq.supabase.co";
@@ -61,7 +61,7 @@ function avisar(texto) {
 }
 function explicar(erro) {
   const m = erro?.message || String(erro);
-  if (/failed to fetch|networkerror|load failed/i.test(m)) return "Sem conexão. Verifique a internet e tente de novo.";
+  if (/failed to fetch|networkerror|load failed/i.test(m)) return "Não consegui falar com o servidor. Recarregue a página e confira a internet.";
   if (/invalid login/i.test(m)) return "E-mail ou senha incorretos.";
   if (/not confirmed/i.test(m)) return "Confirme seu e-mail pelo link que enviamos e depois entre.";
   if (/already registered/i.test(m)) return "Já existe uma conta com esse e-mail. Entre com sua senha.";

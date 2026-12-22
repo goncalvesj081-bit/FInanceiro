@@ -15,3 +15,5 @@ A chave em `app.js` é a pública. O acesso aos dados é controlado por RLS: cad
 Para rodar localmente: `python3 -m http.server` e abra `http://localhost:8000`.
 
 No painel do Supabase, em Authentication > URL Configuration, o Site URL precisa ser o endereço publicado. Os links de confirmação e de troca de senha levam para ele.
+
+Ao mudar `app.js`, `app.css`, `tema.js` ou `calculos.js`, aumente o número em `?v=` no `index.html` e no `import` de `app.js`. O GitHub Pages deixa os arquivos em cache por 10 minutos, e sem isso o navegador pode misturar a página antiga com o código novo.
