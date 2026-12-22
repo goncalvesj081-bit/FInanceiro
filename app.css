@@ -162,7 +162,8 @@ li.item:hover { background: none; }
 .item .fim { display: flex; align-items: center; gap: 4px; margin-right: -12px; }
 .avisos { margin-bottom: 16px; }
 .separado { display: flex; flex-wrap: wrap; gap: 12px 36px; } .separado dt { color: var(--tinta-2); font-size: .875rem; } .separado dd { font-size: 1.375rem; font-weight: 600; letter-spacing: -.015em; }
-.lista + .acoes { margin-top: 14px; } .lista + .acoes .botao { flex: 1; }
+.lista + .acoes { margin-top: 14px; } .lista + .acoes .botao { flex: 1; } .lista + .acoes .principal { flex: 1 0 100%; }
+.saldo .separado + .acoes { margin-top: 14px; } .saldo .separado + .acoes .botao { margin-top: 0; }
 .segmentos span { text-align: center; }
 .dupla { align-items: end; }
 .limite { display: grid; gap: 4px; margin-top: 14px; }

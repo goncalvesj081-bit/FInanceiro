@@ -21,7 +21,7 @@ export async function abrir({ planilha = {}, hoje = "2026-12-22T15:00:00-03:00",
   const url = `http://localhost:${servidor.address().port}/`;
   const navegador = await chromium.launch();
   const contexto = await navegador.newContext({ viewport: { width: 390, height: 844 }, locale: "pt-BR", timezoneId: "America/Sao_Paulo", reducedMotion: "reduce" });
-  const banco = { categorias: [], contas: [], lancamentos: [], transferencias: [] };
+  const banco = { categorias: [], contas: [], lancamentos: [], transferencias: [], rendimentos: [] };
   const PADRAO = { contas: { tipo: "conta", saldo_inicial: 0, limite: null, dia_fechamento: null, dia_vencimento: null, acompanhar_desde: null, faturas_iniciais: {} }, categorias: { limite_mensal: null } };
   const user = { id: "u1", email: "teste@exemplo.com", aud: "authenticated", role: "authenticated" };
 

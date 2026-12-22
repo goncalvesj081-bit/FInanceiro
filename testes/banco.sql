@@ -35,6 +35,8 @@ select pg_temp.tentar(t, c, e) from (values
   ('fatura fora do dia 1', $$insert into lancamentos(tipo,data,valor,fatura_mes) values('despesa','2026-01-01',1,'2026-02-02')$$, false),
   ('pagamento de fatura', $$insert into transferencias(data,valor,de_conta_id,para_conta_id,fatura_mes) values('2026-02-05',10,'00000000-0000-0000-0000-0000000000d1','00000000-0000-0000-0000-0000000000d2','2026-02-01')$$, true),
   ('transferencia para a mesma conta', $$insert into transferencias(data,valor,de_conta_id,para_conta_id) values('2026-02-05',10,'00000000-0000-0000-0000-0000000000d1','00000000-0000-0000-0000-0000000000d1')$$, false),
+  ('rendimento', $$insert into rendimentos(conta_id,data,valor) values('00000000-0000-0000-0000-0000000000d1','2026-02-05',1.5)$$, true),
+  ('rendimento zero', $$insert into rendimentos(conta_id,data,valor) values('00000000-0000-0000-0000-0000000000d1','2026-02-05',0)$$, false),
   ('excluir conta com transferencia', $$delete from contas where nome='Corrente'$$, false),
   ('excluir categoria em uso', $$delete from categorias$$, true),
   ('lancamento sobrevive', $$do $x$ begin assert (select count(*)=1 from lancamentos where conta_id is not null and categoria_id is null); end $x$ $$, true),
@@ -44,6 +46,8 @@ select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000
 select pg_temp.tentar(t, c, e) from (values
   ('B nao ve nada de A', $$do $x$ begin assert (select count(*) from lancamentos)+(select count(*) from contas)+(select count(*) from transferencias)=0; end $x$ $$, true),
   ('B transfere para conta de A', $$insert into transferencias(data,valor,para_conta_id) values('2026-02-05',10,'00000000-0000-0000-0000-0000000000d2')$$, false),
+  ('B nao ve rendimentos de A', $$do $x$ begin assert (select count(*) from rendimentos)=0; end $x$ $$, true),
+  ('B lanca rendimento em conta de A', $$insert into rendimentos(conta_id,data,valor) values('00000000-0000-0000-0000-0000000000d1','2026-02-05',1)$$, false),
   ('B grava como A', $$insert into transferencias(user_id,data,valor,para_conta_id) values('00000000-0000-0000-0000-00000000000a','2026-02-05',10,'00000000-0000-0000-0000-0000000000d2')$$, false)
 ) x (t, c, e);
 reset role;

@@ -105,12 +105,32 @@ export function comparar(lancamentos, anoMes, ateDia) {
 
 /* ---------- Contas ---------- */
 // Saldo no fim do dia `ate`. Nulo enquanto a conta não tem ponto de partida.
-export function saldoConta(conta, lancamentos, transferencias, ate) {
+export function saldoConta(conta, lancamentos, transferencias, ate, rendimentos = []) {
   if (!conta.acompanhar_desde) return null;
   const vale = (x) => x.data >= conta.acompanhar_desde && x.data <= ate;
   const ls = lancamentos.filter((l) => l.conta_id === conta.id && vale(l)), ts = transferencias.filter(vale);
   return arredondar(conta.saldo_inicial + soma(doTipo(ls, "receita")) - soma(doTipo(ls, "despesa"))
-    + soma(ts.filter((t) => t.para_conta_id === conta.id)) - soma(ts.filter((t) => t.de_conta_id === conta.id)));
+    + soma(ts.filter((t) => t.para_conta_id === conta.id)) - soma(ts.filter((t) => t.de_conta_id === conta.id))
+    + soma(rendimentos.filter((r) => r.conta_id === conta.id && vale(r))));
+}
+// Entradas, saídas e rendimentos de uma caixinha, do mais novo ao mais antigo. Cada
+// rendimento leva o saldo que ficou e a porcentagem sobre o que havia antes dele.
+export function extratoCaixinha(conta, transferencias, rendimentos) {
+  const itens = [
+    ...transferencias.filter((t) => t.para_conta_id === conta.id).map((t) => ({ ...t, especie: "guardou", efeito: t.valor })),
+    ...transferencias.filter((t) => t.de_conta_id === conta.id).map((t) => ({ ...t, especie: "resgatou", efeito: -t.valor })),
+    ...rendimentos.filter((r) => r.conta_id === conta.id).map((r) => ({ ...r, especie: "rendeu", efeito: r.valor })),
+  ].filter((x) => x.data >= conta.acompanhar_desde)
+    .sort((a, b) => a.data.localeCompare(b.data) || (a.especie === "rendeu") - (b.especie === "rendeu") || String(a.criado_em).localeCompare(String(b.criado_em)));
+  let saldo = conta.saldo_inicial, desde = conta.acompanhar_desde;
+  return itens.map((x) => {
+    const antes = saldo;
+    saldo = arredondar(saldo + x.efeito);
+    if (x.especie !== "rendeu") return { ...x, saldo };
+    const item = { ...x, saldo, desde, porcentagem: antes > 0 ? (x.efeito / antes) * 100 : null };
+    desde = x.data;
+    return item;
+  }).reverse();
 }
 
 /* ---------- Cartões e faturas ----------
@@ -224,6 +244,7 @@ export function planejarRestauracao(copia, atual, novoId) {
   const ref = (id) => (id ? ids.get(id) ?? null : null);
   const chaves = new Set(atual.lancamentos.map((l) => l.chave_importacao).filter(Boolean));
   const falta = (t) => {
+    if (!copia[t]) return []; // backup anterior aos rendimentos
     const tem = new Set(atual[t].map((x) => x.id));
     return copia[t].filter((x) => !tem.has(x.id) && !tem.has(novoId(x.id)));
   };
@@ -231,5 +252,6 @@ export function planejarRestauracao(copia, atual, novoId) {
     .map((l) => ({ ...limpar(l), id: novoId(l.id), categoria_id: ref(l.categoria_id), conta_id: ref(l.conta_id) }));
   inserir.transferencias = falta("transferencias")
     .map((x) => ({ ...limpar(x), id: novoId(x.id), de_conta_id: ref(x.de_conta_id), para_conta_id: ref(x.para_conta_id) }));
+  inserir.rendimentos = falta("rendimentos").map((x) => ({ ...limpar(x), id: novoId(x.id), conta_id: ref(x.conta_id) }));
   return { inserir, atualizar };
 }

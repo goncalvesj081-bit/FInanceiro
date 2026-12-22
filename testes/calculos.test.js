@@ -46,6 +46,13 @@ test("saldo da conta", () => {
   equal(c.saldoConta(conta, ls, ts, "2026-12-22"), 390);
   equal(c.saldoConta({ ...conta, acompanhar_desde: null }, ls, ts, "2026-12-22"), null);
 });
+test("rendimentos entram no saldo e no extrato, por período", () => {
+  const k = { id: "p", saldo_inicial: 800, acompanhar_desde: "2026-12-01" };
+  const ts = [{ id: 1, data: "2026-12-10", valor: 200, de_conta_id: "a", para_conta_id: "p" }], rs = [{ conta_id: "p", data: "2026-12-10", valor: 10 }, { conta_id: "p", data: "2026-12-20", valor: -5 }, { conta_id: "x", data: "2026-12-20", valor: 99 }];
+  equal(c.saldoConta(k, [], ts, "2026-12-22", rs), 1005);
+  equal(c.saldoConta(k, [], ts, "2026-12-15", rs), 1010);
+  deepEqual(c.extratoCaixinha(k, ts, rs).map((x) => [x.especie, x.saldo, x.desde, x.porcentagem && +x.porcentagem.toFixed(2)]), [["rendeu", 1005, "2026-12-10", -0.5], ["rendeu", 1010, "2026-12-01", 1], ["guardou", 1000, undefined, undefined]]);
+});
 test("em que fatura a compra entra", () => {
   const casos = [
     [25, 5, "2026-12-24", "2027-01"], [25, 5, "2026-12-25", "2027-02"], [25, 5, "2026-12-26", "2027-02"],
@@ -129,7 +136,9 @@ test("restaurar backup: não duplica, liga por nome e serve em outra conta", () 
   deepEqual(p.inserir.lancamentos[0], { id: "novo-l1", valor: 1, categoria_id: "z", conta_id: "novo-a1" });
   equal(p.inserir.transferencias[0].de_conta_id, "novo-a1");
   const depois = { categorias: vazio.categorias, contas: p.inserir.contas, lancamentos: p.inserir.lancamentos, transferencias: p.inserir.transferencias };
-  const nada = (atual) => deepEqual(Object.values(c.planejarRestauracao(copia, atual, id).inserir).map((x) => x.length), [0, 0, 0, 0]);
+  const nada = (atual) => deepEqual(Object.values(c.planejarRestauracao(copia, atual, id).inserir).map((x) => x.length), [0, 0, 0, 0, 0]);
   nada(depois); nada(copia);
+  const comRend = { ...copia, rendimentos: [{ id: "r1", conta_id: "a1", valor: 3 }] };
+  deepEqual(c.planejarRestauracao(comRend, { ...vazio, rendimentos: [] }, id).inserir.rendimentos, [{ id: "novo-r1", conta_id: "novo-a1", valor: 3 }]);
   throws(() => c.planejarRestauracao({}, vazio, id), /não é um backup/);
 });

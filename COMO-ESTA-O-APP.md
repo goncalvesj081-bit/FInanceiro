@@ -28,6 +28,7 @@ Situação em 22/12/2026.
 ### Contas, cartões e faturas
 - Saldo de cada conta e o total disponível hoje, a partir de um saldo que você informa.
 - Caixinhas separadas do dinheiro da conta, com guardar e resgatar. Nada disso conta como despesa.
+- Atualização do saldo da caixinha, com histórico de quanto rendeu em cada período. O rendimento não entra nas receitas do mês.
 - Cartão com dia de fechamento, dia de vencimento e limite.
 - Fatura atual, limite usado e parcelas de compras anteriores ao app, copiados do banco.
 - Cada compra no cartão entra na fatura certa, e dá para mover para outra.
@@ -52,7 +53,7 @@ Situação em 22/12/2026.
 ## Como funciona
 
 - O app é feito em HTML, CSS e JavaScript, sem etapa de build.
-- O banco tem quatro tabelas:
+- O banco tem cinco tabelas:
 
 | Tabela | O que guarda |
 | --- | --- |
@@ -60,6 +61,7 @@ Situação em 22/12/2026.
 | `categorias` | Nome, tipo e limite mensal |
 | `contas` | Contas e cartões, com saldo inicial, limite, fechamento e vencimento |
 | `transferencias` | Transferências entre contas e pagamentos de fatura |
+| `rendimentos` | Quanto cada caixinha rendeu entre uma atualização e outra |
 
 - Excluir uma categoria ou conta não apaga os lançamentos. Eles só ficam sem categoria ou sem conta.
 - Uma conta com transferências ou pagamentos não pode ser excluída enquanto eles existirem.

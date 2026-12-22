@@ -1,8 +1,8 @@
 import {
   isoLocal, iso, diasNoMes, somarMeses, somarMesAno, soma, lerValor, dividir, converterPlanilha, mesmoNome,
-  resumo, porDia as gastoPorDia, comparar, saldoConta, datasDaFatura, faturaDe, inicioDoCiclo, marcarFaturas,
+  resumo, porDia as gastoPorDia, comparar, saldoConta, extratoCaixinha, datasDaFatura, faturaDe, inicioDoCiclo, marcarFaturas,
   fatura, faturasDoCartao, limiteDisponivel, limiteUsado, faturasAjustaveis, ajustarComBanco, planejarRestauracao,
-} from "./calculos.js?v=5";
+} from "./calculos.js?v=6";
 
 // Chave pública: quem protege os dados são as regras por usuário no banco (RLS).
 const SUPABASE_URL = "https://vsbwjxleruixyfsrbjmq.supabase.co";
@@ -20,7 +20,7 @@ const SEMANA = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "S�
 const app = document.getElementById("app");
 const dialogo = document.getElementById("dialogo");
 const E = {
-  usuario: null, lancamentos: [], categorias: [], contas: [], transferencias: [],
+  usuario: null, lancamentos: [], categorias: [], contas: [], transferencias: [], rendimentos: [],
   mes: isoLocal(new Date()).slice(0, 7), dia: null,
   filtro: { busca: "", tipo: "", categoria: "" },
 };
@@ -45,6 +45,7 @@ const conta = (id) => E.contas.find((c) => c.id === id);
 const cartoes = () => E.contas.filter((c) => c.tipo === "cartao");
 const correntes = () => E.contas.filter((c) => c.tipo === "conta");
 const caixinhas = () => E.contas.filter((c) => c.tipo === "caixinha");
+const saldoDe = (c, ate = hoje()) => saldoConta(c, E.lancamentos, E.transferencias, ate, E.rendimentos);
 const dataCurta = (d) => `${d.slice(8)}/${d.slice(5, 7)}${d.slice(0, 4) === hoje().slice(0, 4) ? "" : `/${d.slice(0, 4)}`}`;
 const faturasDe = (c) => faturasDoCartao(c, E.lancamentos, E.transferencias, hoje());
 // "#fatura/<cartão>/<mês>" mantém o botão voltar funcionando dentro das faturas.
@@ -52,6 +53,7 @@ const partes = () => location.hash.slice(1).split("/");
 function rota() {
   const [r, id] = partes();
   if (r === "fatura") return conta(id)?.tipo === "cartao" ? r : "contas";
+  if (r === "caixinha") return conta(id)?.tipo === "caixinha" && conta(id).acompanhar_desde ? r : "contas";
   return ["mes", "lancamentos", "contas", "ano", "ajustes"].includes(r) ? r : "mes";
 }
 
@@ -116,8 +118,8 @@ async function emLotes(linhas, gravar, tamanho = 500) {
   for (let i = 0; i < linhas.length; i += tamanho) await gravar(linhas.slice(i, i + tamanho));
 }
 async function carregar() {
-  let [ls, ts, cats, contas] = await Promise.all([
-    buscarTudo("lancamentos"), buscarTudo("transferencias"), ok(sb.from("categorias").select("*")), ok(sb.from("contas").select("*")),
+  let [ls, ts, rs, cats, contas] = await Promise.all([
+    buscarTudo("lancamentos"), buscarTudo("transferencias"), buscarTudo("rendimentos"), ok(sb.from("categorias").select("*")), ok(sb.from("contas").select("*")),
   ]);
   if (!cats.length && !ls.length) {
     const novas = Object.entries(CATEGORIAS_INICIAIS).flatMap(([tipo, nomes]) => nomes.map((nome) => ({ tipo, nome })));
@@ -127,6 +129,7 @@ async function carregar() {
   E.lancamentos = ls;
   E.categorias = cats.sort(porNome);
   E.transferencias = ts;
+  E.rendimentos = rs;
   E.contas = contas.map((c) => ({ ...c, saldo_inicial: Number(c.saldo_inicial), limite: c.limite == null ? null : Number(c.limite) })).sort(porNome);
 }
 async function recarregar() { await carregar(); desenhar(); }
@@ -177,13 +180,13 @@ const PAGINAS = { mes: "Mês", lancamentos: "Lançamentos", contas: "Contas", an
 function desenhar() {
   if (!E.usuario) return;
   const r = rota();
-  const ativa = r === "fatura" ? "contas" : r;
+  const ativa = ["fatura", "caixinha"].includes(r) ? "contas" : r;
   const link = (p) => `<a href="#${p}" class="ir-${p}" ${p === ativa ? 'aria-current="page"' : ""}>${svg(p)}${PAGINAS[p]}</a>`;
   app.innerHTML = `
     <nav class="menu" aria-label="Principal">${link("mes")}${link("lancamentos")}
       <button class="novo" data-acao="novo" aria-label="Novo lançamento">${svg("mais")}<span>Lançar</span></button>
       ${link("contas")}${link("ano")}${link("ajustes")}</nav>
-    <main class="quadro">${{ mes: telaMes, lancamentos: telaLancamentos, contas: telaContas, fatura: telaFatura, ano: telaAno, ajustes: telaAjustes }[r]()}</main>`;
+    <main class="quadro">${{ mes: telaMes, lancamentos: telaLancamentos, contas: telaContas, fatura: telaFatura, caixinha: telaCaixinha, ano: telaAno, ajustes: telaAjustes }[r]()}</main>`;
   if (r === "lancamentos") ligarFiltros();
 }
 const ATALHO_AJUSTES = `<a class="icone atalho-ajustes" href="#ajustes" aria-label="Ajustes">${svg("ajustes")}</a>`;
@@ -343,7 +346,7 @@ function telaAjustes() {
 }
 
 function telaContas() {
-  const saldos = (cs) => cs.map((c) => ({ c, saldo: saldoConta(c, E.lancamentos, E.transferencias, hoje()) }));
+  const saldos = (cs) => cs.map((c) => ({ c, saldo: saldoDe(c) }));
   const somar = (xs) => soma(xs.map((x) => ({ valor: x.saldo ?? 0 })));
   const contas = saldos(correntes()), potes = saldos(caixinhas());
   const comSaldo = contas.filter((x) => x.saldo != null), total = somar(contas), guardado = somar(potes);
@@ -372,12 +375,31 @@ function telaContas() {
       <section class="folha"><header><h2>Contas</h2><button class="link" data-acao="nova-conta" data-tipo="conta">Nova conta</button></header>
         ${contas.length ? lista(contas) : '<p class="fraco">Cadastre a conta onde seu dinheiro fica e informe o saldo de hoje.</p>'}</section>
       <section class="folha"><header><h2>Caixinhas</h2><button class="link" data-acao="nova-conta" data-tipo="caixinha">Nova caixinha</button></header>
-        ${potes.length ? lista(potes) : '<p class="fraco">Dinheiro guardado para um objetivo. Fica separado do que está na conta.</p>'}
-        ${potes.length && contas.length ? '<div class="acoes"><button class="botao" data-acao="transferir" data-modo="guardar">Guardar</button><button class="botao" data-acao="transferir" data-modo="resgatar">Resgatar</button></div>' : ""}</section>
+        ${potes.length ? `<ul class="lista">${potes.map(itemCaixinha).join("")}</ul>` : '<p class="fraco">Dinheiro guardado para um objetivo. Fica separado do que está na conta.</p>'}
+        ${potes.length ? `<div class="acoes"><button class="botao principal" data-acao="atualizar-saldo">Atualizar saldo</button>${contas.length ? '<button class="botao" data-acao="transferir" data-modo="guardar">Guardar</button><button class="botao" data-acao="transferir" data-modo="resgatar">Resgatar</button>' : ""}</div>` : ""}</section>
       <section class="folha"><header><h2>Transferências e pagamentos</h2>${correntes().length > 1 ? '<button class="link" data-acao="transferir">Transferir</button>' : ""}</header>
         ${ts.length ? `<ul class="lista">${ts.map(itemTransferencia).join("")}</ul>` : '<p class="fraco">Mover dinheiro entre contas ou pagar uma fatura não conta como despesa.</p>'}</section>
     </div><div class="grade">${cartoes().map(cartao).join("")}
       <section class="folha"><header><h2>${cartoes().length ? "Outro cartão" : "Cartões"}</h2><button class="link" data-acao="nova-conta" data-tipo="cartao">Novo cartão</button></header><p class="fraco">Se o cartão já aparece em Contas, toque nele e mude o tipo para cartão.</p></section></div></div>`;
+}
+const comSinal = (v) => `${v < 0 ? "−" : "+"} ${R(Math.abs(v))}`;
+function itemCaixinha({ c, saldo }) {
+  if (saldo == null) return `<li><button class="item" data-acao="editar-conta" data-id="${c.id}"><span><b>${esc(c.nome)}</b><span class="fraco">Toque para informar o saldo</span></span></button></li>`;
+  const mes = soma(E.rendimentos.filter((r) => r.conta_id === c.id && r.data.startsWith(hoje().slice(0, 7))));
+  return `<li><a class="item" href="#caixinha/${c.id}"><span><b>${esc(c.nome)}</b><span class="fraco">${mes ? `${comSinal(mes)} de rendimento este mês` : "Ver histórico"}</span></span><span class="num">${R(saldo)}</span></a></li>`;
+}
+function telaCaixinha() {
+  const c = conta(partes()[1]), extrato = extratoCaixinha(c, E.transferencias, E.rendimentos);
+  const rendeu = (prefixo) => soma(extrato.filter((x) => x.especie === "rendeu" && x.data.startsWith(prefixo)));
+  const nome = { guardou: "Guardou", resgatou: "Resgatou" };
+  const item = (x) => `<li class="item"><span><b>${nome[x.especie] ?? (x.valor > 0 ? "Rendeu" : "Perdeu valor")}${x.porcentagem != null ? ` ${Math.abs(x.porcentagem).toLocaleString("pt-BR", { maximumFractionDigits: 2 })}%` : ""}</b>
+    <span class="fraco">${x.especie === "rendeu" ? `${x.desde === x.data ? dataCurta(x.data) : `De ${dataCurta(x.desde)} a ${dataCurta(x.data)}`}` : dataCurta(x.data)}, ficou ${R(x.saldo)}</span></span>
+    <span class="fim"><span class="num ${x.especie === "rendeu" ? (x.valor > 0 ? "bom" : "alerta") : ""}">${comSinal(x.efeito)}</span><button class="icone" data-acao="${x.especie === "rendeu" ? "apagar-rendimento" : "apagar-transferencia"}" data-id="${x.id}" aria-label="Excluir">${svg("lixo")}</button></span></li>`;
+  return `<header class="topo"><h1>${esc(c.nome)}</h1><a class="link" href="#contas">Contas</a></header>
+    <section class="saldo"><p>Guardado</p><p class="valor">${R(saldoDe(c))}</p>
+      <dl class="separado"><div><dt>Rendeu este mês</dt><dd class="num">${R(rendeu(hoje().slice(0, 7)))}</dd></div><div><dt>Este ano</dt><dd class="num">${R(rendeu(hoje().slice(0, 4)))}</dd></div><div><dt>Desde ${dataCurta(c.acompanhar_desde)}</dt><dd class="num" id="rendeu-total">${R(rendeu(""))}</dd></div></dl>
+      <div class="acoes"><button class="botao principal" data-acao="atualizar-saldo" data-id="${c.id}">Atualizar saldo</button>${correntes().length ? `<button class="botao" data-acao="transferir" data-modo="guardar" data-id="${c.id}">Guardar</button><button class="botao" data-acao="transferir" data-modo="resgatar" data-id="${c.id}">Resgatar</button>` : ""}<button class="botao" data-acao="editar-conta" data-id="${c.id}">Editar</button></div></section>
+    <section class="folha"><header><h2>Histórico</h2></header>${extrato.length ? `<ul class="lista">${extrato.map(item).join("")}</ul>` : `<p class="fraco">Quando render, toque em Atualizar saldo e digite o valor que o banco mostra. O app calcula quanto rendeu desde ${dataCurta(c.acompanhar_desde)}.</p>`}</section>`;
 }
 function itemTransferencia(t) {
   const de = t.de_conta_id ? nomeConta(t.de_conta_id) : "conta não informada";
@@ -535,7 +557,7 @@ function formularioConta(c = null, tipoNovo = "conta") {
     <label class="campo"><span>Nome</span><input name="nome" maxlength="60" value="${esc(ini.nome)}" required></label>
     <div class="dupla" data-cartao><label class="campo"><span>Fecha no dia</span><select name="fecha">${dias(c?.dia_fechamento)}</select></label><label class="campo"><span>Vence no dia</span><select name="vence">${dias(c?.dia_vencimento)}</select></label></div>
     <label class="campo" data-cartao><span>Limite, se quiser acompanhar</span><input name="limite" inputmode="decimal" placeholder="0,00" value="${editavel(c?.limite)}"></label>
-    <label class="campo" data-so-caixinha><span>Quanto tem guardado hoje</span><input name="guardado" inputmode="decimal" placeholder="0,00" value="${c?.acompanhar_desde && !cartaoAntigo ? editavel(saldoConta(c, E.lancamentos, E.transferencias, hoje())) : ""}"></label>
+    <label class="campo" data-so-caixinha><span>Quanto tem guardado hoje</span><input name="guardado" inputmode="decimal" placeholder="0,00" value="${c?.acompanhar_desde && !cartaoAntigo ? editavel(saldoDe(c)) : ""}"></label>
     <div class="dupla" data-inicio><label class="campo"><span>Acompanhar desde</span><input name="desde" type="date" value="${c?.acompanhar_desde ?? hoje()}"></label>
       <label class="campo" data-so-conta><span>Saldo nesse dia</span><input name="saldo" inputmode="decimal" placeholder="0,00" value="${c?.acompanhar_desde && !cartaoAntigo ? editavel(ini.saldo_inicial) : ""}"></label></div>
     <p class="fraco" data-ajuda></p>
@@ -582,7 +604,7 @@ function formularioConta(c = null, tipoNovo = "conta") {
     f.fecha.required = f.vence.required = f.desde.required = k;
     const inicio = k && f.fecha.value ? inicioDoCiclo({ dia_fechamento: +f.fecha.value }, hoje()) : null;
     if (inicio && !mexeuData) f.desde.value = inicio;
-    f.querySelector("[data-ajuda]").innerHTML = pote ? "Rendeu? É só corrigir o valor aqui. Para guardar ou resgatar, use os botões da tela Contas."
+    f.querySelector("[data-ajuda]").innerHTML = pote ? c?.tipo === "caixinha" ? "Mude aqui só para corrigir um erro. Se rendeu, use Atualizar saldo, que guarda o histórico." : "Depois, quando render, use Atualizar saldo para guardar o histórico."
       : !k ? "Use o saldo do começo desse dia. O app soma e desconta o que você lançar nesta conta a partir dele. Vazio, a conta fica sem saldo."
       : inicio && f.desde.value > inicio ? `<span class="alerta">A fatura atual começou em ${dataCurta(inicio)}. Com essa data, compras lançadas antes de ${dataCurta(f.desde.value)} ficam fora dela.</span>`
       : "As compras a partir dessa data entram nas faturas. As anteriores ficam só no histórico.";
@@ -626,7 +648,7 @@ function formularioConta(c = null, tipoNovo = "conta") {
     };
     if (pote) {
       // Guarda o ponto de partida que faz o saldo de hoje bater com o valor informado.
-      const desde = c?.acompanhar_desde ?? hoje(), movimento = c ? saldoConta({ ...c, saldo_inicial: 0, acompanhar_desde: desde }, E.lancamentos, E.transferencias, hoje()) : 0;
+      const desde = c?.acompanhar_desde ?? hoje(), movimento = c ? saldoDe({ ...c, saldo_inicial: 0, acompanhar_desde: desde }) : 0;
       Object.assign(campos, { acompanhar_desde: desde, saldo_inicial: Math.round(((lerValor(f.guardado.value) ?? 0) - movimento) * 100) / 100 });
     }
     executar(ev.submitter, async () => {
@@ -644,14 +666,49 @@ async function atualizarFaturas(cartao) {
   });
   for (const [fatura_mes, ids] of porMes) await emLotes(ids, (parte) => ok(sb.from("lancamentos").update({ fatura_mes }).in("id", parte)), 100);
 }
-function formularioTransferencia(pagar = null, modo = "") {
+function formularioRendimento(id) {
+  const potes = caixinhas().filter((c) => c.acompanhar_desde);
+  if (!potes.length) return avisar("Toque na caixinha e informe quanto tem guardado hoje.");
+  const inicial = id ?? potes[0].id;
+  abrirDialogo(`<form><header><h2 id="dialogo-titulo">Atualizar saldo</h2><button type="button" class="icone" data-fechar aria-label="Fechar">${svg("fechar")}</button></header>
+    ${potes.length > 1 ? `<label class="campo"><span>Caixinha</span><select name="pote">${potes.map((c) => `<option value="${c.id}" ${c.id === inicial ? "selected" : ""}>${esc(c.nome)}</option>`).join("")}</select></label>` : `<input type="hidden" name="pote" value="${inicial}">`}
+    <label class="campo valor-grande"><span>Quanto o banco mostra agora</span><input name="valor" inputmode="decimal" autocomplete="off" placeholder="0,00" required autofocus></label>
+    <label class="campo"><span>Data desse saldo</span><input name="data" type="date" max="${hoje()}" value="${hoje()}" required></label>
+    <p data-previa aria-live="polite"></p>
+    <div class="acoes"><button class="botao principal">Salvar rendimento</button></div></form>`);
+  const f = dialogo.querySelector("form");
+  const calcular = () => {
+    const c = conta(f.pote.value), ultima = E.rendimentos.filter((r) => r.conta_id === c.id).map((r) => r.data).sort().at(-1) ?? c.acompanhar_desde;
+    f.data.min = ultima;
+    const antes = f.data.value ? saldoDe(c, f.data.value) : 0, texto = f.valor.value.trim(), novo = /^0+([.,]0*)?$/.test(texto) ? 0 : lerValor(texto);
+    return { c, ultima, antes, novo, diferenca: novo == null ? null : Math.round((novo - antes) * 100) / 100 };
+  };
+  const mostrar = () => {
+    f.valor.setCustomValidity("");
+    const { ultima, antes, diferenca } = calcular();
+    f.querySelector("[data-previa]").innerHTML = diferenca == null ? `<span class="fraco">No app estão ${R(antes)}. A última atualização foi em ${dataCurta(ultima)}.</span>`
+      : diferenca === 0 ? "O saldo é o mesmo: não rendeu nada." : `${diferenca > 0 ? "Rendeu" : "Perdeu"} <strong>${R(Math.abs(diferenca))}</strong>${antes > 0 ? ` (${(Math.abs(diferenca) / antes * 100).toLocaleString("pt-BR", { maximumFractionDigits: 2 })}%)` : ""} desde ${dataCurta(ultima)}. <span class="fraco">Se você guardou ou resgatou nesse período, registre isso antes.</span>`;
+  };
+  mostrar();
+  f.addEventListener("input", mostrar);
+  f.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const { c, diferenca } = calcular();
+    if (!diferenca) { f.valor.setCustomValidity(diferenca === 0 ? "O saldo é igual ao que já está no app." : "Digite um valor como 829,40."); return f.valor.reportValidity(); }
+    executar(ev.submitter, async () => {
+      await ok(sb.from("rendimentos").insert({ conta_id: c.id, data: f.data.value, valor: diferenca }));
+      await recarregar();
+    }).then((deu) => { if (deu) { dialogo.close(); avisar(`${diferenca > 0 ? "Rendimento" : "Perda"} de ${R(Math.abs(diferenca))} salvo no histórico.`.replace(/^(Perda.*)salvo/, "$1salva")); } });
+  });
+}
+function formularioTransferencia(pagar = null, modo = "", pote = "") {
   const op = (c, sel) => `<option value="${c.id}" ${c.id === sel ? "selected" : ""}>${esc(c.nome)}</option>`, contas = correntes();
   const origem = modo === "resgatar" ? caixinhas() : contas, destino = modo === "guardar" ? caixinhas() : contas;
   const titulo = { guardar: "Guardar em caixinha", resgatar: "Resgatar de caixinha" }[modo] ?? "Transferir entre contas";
   abrirDialogo(`<form><header><h2 id="dialogo-titulo">${pagar ? `Pagar fatura ${esc(pagar.cartao.nome)}` : titulo}</h2><button type="button" class="icone" data-fechar aria-label="Fechar">${svg("fechar")}</button></header>
     <label class="campo valor-grande"><span>Valor em reais</span><input name="valor" inputmode="decimal" autocomplete="off" placeholder="0,00" value="${pagar ? editavel(pagar.falta) : ""}" required></label>
-    <div class="dupla"><label class="campo"><span>Saiu de</span><select name="de">${pagar ? '<option value="">Não informar</option>' : ""}${origem.map((c) => op(c, origem[0]?.id)).join("")}</select></label>
-      ${pagar ? "" : `<label class="campo"><span>Foi para</span><select name="para">${destino.map((c) => op(c, destino[modo ? 0 : 1]?.id)).join("")}</select></label>`}
+    <div class="dupla"><label class="campo"><span>Saiu de</span><select name="de">${pagar ? '<option value="">Não informar</option>' : ""}${origem.map((c) => op(c, modo === "resgatar" && pote ? pote : origem[0]?.id)).join("")}</select></label>
+      ${pagar ? "" : `<label class="campo"><span>Foi para</span><select name="para">${destino.map((c) => op(c, modo === "guardar" && pote ? pote : destino[modo ? 0 : 1]?.id)).join("")}</select></label>`}
       <label class="campo"><span>Data</span><input name="data" type="date" value="${hoje()}" required></label></div>
     <p class="fraco">${pagar ? "Se pagar só uma parte, a fatura mostra quanto falta. Juros e multa você lança como despesa." : "Não conta como receita nem como despesa."}</p>
     <div class="acoes"><button class="botao principal">Salvar</button></div></form>`);
@@ -744,8 +801,8 @@ function baixar(conteudo, nome, tipo) {
 }
 async function baixarBackup() {
   await carregar();
-  const { categorias, contas, lancamentos, transferencias } = E;
-  baixar(JSON.stringify({ formato: "financeiro", versao: 1, criado_em: new Date().toISOString(), categorias, contas, lancamentos, transferencias }), `financeiro-backup-${hoje()}.json`, "application/json");
+  const { categorias, contas, lancamentos, transferencias, rendimentos } = E;
+  baixar(JSON.stringify({ formato: "financeiro", versao: 1, criado_em: new Date().toISOString(), categorias, contas, lancamentos, transferencias, rendimentos }), `financeiro-backup-${hoje()}.json`, "application/json");
   avisar(`Backup com ${lancamentos.length} lançamentos. Guarde fora deste aparelho.`);
 }
 async function restaurarBackup(arquivo) {
@@ -754,7 +811,7 @@ async function restaurarBackup(arquivo) {
   await carregar();
   // Identificador derivado do original e do usuário: restaurar de novo não duplica.
   const novos = new Map();
-  for (const t of ["categorias", "contas", "lancamentos", "transferencias"]) for (const x of copia?.[t] ?? []) {
+  for (const t of ["categorias", "contas", "lancamentos", "transferencias", "rendimentos"]) for (const x of copia?.[t] ?? []) {
     const h = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${E.usuario.id}:${x.id}`)))].map((b) => b.toString(16).padStart(2, "0")).join("");
     novos.set(x.id, `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`);
   }
@@ -762,7 +819,7 @@ async function restaurarBackup(arquivo) {
   const r = await confirmar("Restaurar este backup?", `Entram ${inserir.lancamentos.length} lançamentos e ${inserir.transferencias.length} transferências que não estão aqui. Nada é apagado.`, [["sim", "Restaurar"]]);
   if (!r) return;
   for (const t of ["categorias", "contas"]) for (const { id, ...campos } of atualizar[t]) await ok(sb.from(t).update(campos).eq("id", id));
-  for (const t of ["categorias", "contas", "lancamentos", "transferencias"]) await emLotes(inserir[t], (parte) => ok(sb.from(t).insert(parte)));
+  for (const t of ["categorias", "contas", "lancamentos", "transferencias", "rendimentos"]) await emLotes(inserir[t], (parte) => ok(sb.from(t).insert(parte)));
   await recarregar();
   avisar("Backup restaurado.");
 }
@@ -791,12 +848,18 @@ app.addEventListener("click", async (ev) => {
   if (acao === "apagar-categoria") excluirItem("categorias", E.categorias.find((c) => c.id === id));
   if (acao === "nova-conta") formularioConta(null, el.dataset.tipo);
   if (acao === "editar-conta") formularioConta(conta(id));
-  if (acao === "transferir") formularioTransferencia(null, el.dataset.modo);
+  if (acao === "transferir") formularioTransferencia(null, el.dataset.modo, id);
+  if (acao === "atualizar-saldo") formularioRendimento(id);
   if (acao === "pagar") { const c = conta(partes()[1]); formularioTransferencia({ cartao: c, ...fatura(c, partes()[2] ?? faturaDe(c, hoje()), E.lancamentos, E.transferencias, hoje()) }); }
   if (acao === "apagar-transferencia") {
     const t = E.transferencias.find((x) => x.id === id);
     if (await confirmar(t.fatura_mes ? "Excluir pagamento?" : "Excluir transferência?", `${R(t.valor)}, em ${dataCurta(t.data)}. O saldo das contas é refeito.`, [["sim", "Excluir"]]))
       await executar(null, async () => { await ok(sb.from("transferencias").delete().eq("id", id)); await recarregar(); });
+  }
+  if (acao === "apagar-rendimento") {
+    const x = E.rendimentos.find((y) => y.id === id);
+    if (await confirmar("Excluir rendimento?", `${R(x.valor)}, em ${dataCurta(x.data)}. O saldo da caixinha é refeito.`, [["sim", "Excluir"]]))
+      await executar(null, async () => { await ok(sb.from("rendimentos").delete().eq("id", id)); await recarregar(); });
   }
   if (acao === "backup") executar(el, baixarBackup);
   if (acao === "restaurar") document.getElementById("arquivo-backup").click();
@@ -874,7 +937,7 @@ async function iniciar() {
 }
 sb.auth.onAuthStateChange((evento) => {
   if (evento === "PASSWORD_RECOVERY") recuperando = true;
-  if (evento === "SIGNED_OUT") Object.assign(E, { usuario: null, lancamentos: [], categorias: [], contas: [], transferencias: [] });
+  if (evento === "SIGNED_OUT") Object.assign(E, { usuario: null, lancamentos: [], categorias: [], contas: [], transferencias: [], rendimentos: [] });
   // O cliente ainda segura a trava da sessão aqui; adiar evita bloqueio.
   if (["PASSWORD_RECOVERY", "SIGNED_IN", "SIGNED_OUT"].includes(evento)) setTimeout(iniciar, 0);
 });

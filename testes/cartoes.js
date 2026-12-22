@@ -80,10 +80,21 @@ await p.click("[data-modo=guardar]"); await p.fill("dialog [name=valor]", "300")
 ok("guardar sai da conta e entra na caixinha, sem virar despesa", (await t.numero(".saldo .valor")) === naConta - 300 && (await t.numero("#guardado")) === 1500 && total("despesa") === despesasAntes);
 await p.click("[data-modo=resgatar]"); await p.fill("dialog [name=valor]", "100"); await p.selectOption("dialog [name=para]", { label: "Corrente" }); await salvar();
 ok("resgatar volta para a conta", (await t.numero(".saldo .valor")) === naConta - 200 && (await t.numero("#guardado")) === 1400);
-await p.click('[data-acao=editar-conta]:has-text("Praia")'); ok("edição mostra o saldo atual", (await p.inputValue("dialog [name=guardado]")) === "1400,00");
-await p.fill("dialog [name=guardado]", "1412,50"); await salvar();
-ok("rendimento corrige só a caixinha", (await t.numero("#guardado")) === 1412.5 && (await t.numero(".saldo .valor")) === naConta - 200);
-await t.foto("p-contas");
+await p.click('.item:has-text("Praia") >> nth=0'); await p.click("[data-acao=editar-conta]"); ok("edição mostra o saldo atual", (await p.inputValue("dialog [name=guardado]")) === "1400,00");
+await p.fill("dialog [name=guardado]", "1412,50"); await salvar(); await ir("contas");
+ok("corrigir o valor muda só a caixinha", (await t.numero("#guardado")) === 1412.5 && (await t.numero(".saldo .valor")) === naConta - 200);
+await p.clock.setFixedTime(new Date("2027-01-10T15:00:00-03:00"));
+await p.click("[data-acao=atualizar-saldo]"); await p.fill("dialog [name=valor]", "1.426,63");
+ok("mostra o rendimento antes de salvar", /Rendeu R\$\s14,13 \(1%\)/.test(await p.locator("[data-previa]").textContent())); await t.foto("r-form", false); await salvar();
+ok("atualizar saldo guarda o rendimento", banco.rendimentos.length === 1 && banco.rendimentos[0].valor === 14.13 && (await t.numero("#guardado")) === 1426.63);
+ok("rendimento não vira receita nem mexe na conta", total("receita") === 4000 && (await t.numero(".saldo .valor")) === naConta - 200);
+await t.foto("p-contas"); await p.clock.setFixedTime(new Date("2027-02-10T15:00:00-03:00"));
+await p.click('.item:has-text("Praia") >> nth=0'); await p.click("[data-acao=atualizar-saldo]"); await p.fill("dialog [name=valor]", "1440"); await salvar();
+ok("rendimentos vão se acumulando", (await t.numero("#rendeu-total")) === 27.5 && (await p.locator(".lista li").count()) === 4); await t.foto("r-caixinha");
+await p.click("[data-acao=atualizar-saldo]"); await p.fill("dialog [name=valor]", "1440"); await p.click("dialog .principal"); ok("saldo igual não cria registro", banco.rendimentos.length === 2); await p.click("dialog [data-fechar]");
+await t.larguras([`caixinha/${banco.contas.find((c) => c.nome === "Praia").id}`]);
+await p.click("[data-acao=apagar-rendimento]"); await p.click("[data-r=sim]"); await p.waitForTimeout(150); ok("excluir rendimento refaz o saldo", (await t.numero(".saldo .valor")) === 1426.63);
+await p.clock.setFixedTime(new Date("2026-12-22T15:00:00-03:00")); await ir("contas");
 await p.click(".menu .novo"); ok("caixinha não aparece como forma de pagamento", !(await p.locator("dialog [name=conta]").textContent()).includes("Praia")); await p.click("dialog [data-fechar]");
 
 // Mudar o fechamento não mexe nas faturas gravadas
