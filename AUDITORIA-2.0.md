@@ -1,6 +1,8 @@
 # Auditoria para a versão 2.0
 
-Etapa 0 do Plano de Evolução 2.0. Data: 22/12/2026. Nada foi alterado no app nem no banco.
+Etapa 0 do Plano de Evolução 2.0. Data: 22/12/2026. Este texto descreve o app **antes** das mudanças.
+
+> **Atualização de 22/12/2026:** os passos 1 a 3 e 5 a 8 da seção 6 foram feitos, com as regras recomendadas. Falta o passo 4, importar a planilha, e conferir uma fatura num mês real. A situação atual está em [COMO-ESTA-O-APP.md](COMO-ESTA-O-APP.md).
 
 ## Resumo
 

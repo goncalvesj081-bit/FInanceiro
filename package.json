@@ -1,0 +1,9 @@
+{
+  "name": "financeiro",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test testes/calculos.test.js",
+    "test:telas": "node testes/telas.js & a=$!; node testes/cartoes.js & b=$!; wait $a; x=$?; wait $b; y=$?; exit $((x + y))"
+  }
+}

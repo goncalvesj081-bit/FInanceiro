@@ -1,0 +1,117 @@
+import test from "node:test";
+import { deepEqual, equal, ok, throws } from "node:assert/strict";
+import * as c from "../calculos.js";
+
+const cartao = (o) => ({ id: "k", dia_fechamento: 25, dia_vencimento: 5, limite: 1000, saldo_inicial: 0, acompanhar_desde: "2026-01-01", ...o });
+const desp = (data, valor, o) => ({ tipo: "despesa", data, valor, conta_id: "k", ...o });
+
+test("valores digitados", () => {
+  for (const [t, v] of [["1.234,56", 1234.56], ["1234,5", 1234.5], ["1234.56", 1234.56], ["1.234", 1234], ["R$ 10", 10], ["0", null], ["-5", null], ["abc", null], ["", null]]) equal(c.lerValor(t), v, t);
+});
+test("dividir não perde centavos", () => {
+  deepEqual(c.dividir(100, 3), [33.34, 33.33, 33.33]);
+  for (const [v, n] of [[0.05, 3], [999.99, 7], [1234.56, 60]]) equal(c.soma(c.dividir(v, n).map((valor) => ({ valor }))), v);
+});
+test("somar meses respeita meses curtos e a virada do ano", () => {
+  equal(c.somarMeses("2026-01-31", 1), "2026-02-28");
+  equal(c.somarMeses("2026-01-31", 2), "2026-03-31");
+  equal(c.somarMeses("2026-12-10", 1), "2027-01-10");
+  equal(c.somarMesAno("2026-01", -1), "2025-12");
+});
+test("datas da planilha", () => {
+  equal(c.lerDataPlanilha("5/3/2026"), "2026-03-05");
+  equal(c.lerDataPlanilha("05/03"), "2026-03-05");
+  equal(c.lerDataPlanilha(46022), "2025-12-31");
+  equal(c.lerDataPlanilha("31/02/2026"), null);
+});
+test("importação: estornos entram, repetidas contam, inválidas são apontadas", () => {
+  const L = (o) => ({ DATA: "05/12/2026", CATEGORIA: "Outros", CONTA: "Nubank", ESTABELECIMENTO: "x", ...o });
+  const r = c.converterPlanilha([L({ VALOR: 100 }), L({ VALOR: -30 }), L({ VALOR: "-R$ 1.030,50" }), L({ VALOR: 0 }), L({ VALOR: 100 }), {}, L({ VALOR: 5, DATA: "x" }), L({ VALOR: 5, DATA: "01/01/0202" })], "despesa");
+  deepEqual(r.itens.map((i) => i.valor), [100, -30, -1030.5, 100]);
+  deepEqual(r.ignoradas, [5, 8, 9]);
+  equal(new Set(r.itens.map((i) => i.chave)).size, 4);
+  deepEqual(c.converterPlanilha([L({ VALOR: -5 })], "receita").ignoradas, [2]);
+});
+test("resumo, valor por dia e comparação", () => {
+  const ls = [{ tipo: "receita", data: "2026-12-05", valor: 1000 }, desp("2026-12-10", 300), desp("2026-12-11", -100), desp("2026-11-10", 50), desp("2026-11-25", 500)];
+  deepEqual(c.resumo(ls, "2026-12"), { quantidade: 3, entrou: 1000, saiu: 200, saldo: 800 });
+  equal(c.porDia(800, "2026-12-22"), 80);
+  equal(c.comparar(ls, "2026-12", 22), 150);
+  equal(c.comparar(ls, "2026-11", 31), null);
+});
+test("saldo da conta", () => {
+  const conta = { id: "a", saldo_inicial: 100, acompanhar_desde: "2026-12-10" };
+  const ls = [desp("2026-12-09", 50, { conta_id: "a" }), desp("2026-12-10", 30, { conta_id: "a" }), desp("2026-12-31", 99, { conta_id: "a" }), { tipo: "receita", data: "2026-12-12", valor: 500, conta_id: "a" }, desp("2026-12-12", 7)];
+  const ts = [{ data: "2026-12-15", valor: 200, de_conta_id: "a", para_conta_id: "k" }, { data: "2026-12-15", valor: 20, de_conta_id: "b", para_conta_id: "a" }];
+  equal(c.saldoConta(conta, ls, ts, "2026-12-22"), 390);
+  equal(c.saldoConta({ ...conta, acompanhar_desde: null }, ls, ts, "2026-12-22"), null);
+});
+test("em que fatura a compra entra", () => {
+  const casos = [
+    [25, 5, "2026-12-24", "2027-01"], [25, 5, "2026-12-25", "2027-02"], [25, 5, "2026-12-26", "2027-02"],
+    [3, 10, "2026-12-02", "2026-12"], [3, 10, "2026-12-03", "2027-01"],
+    [31, 10, "2026-02-27", "2026-03"], [31, 10, "2026-02-28", "2026-04"], [31, 10, "2026-01-30", "2026-02"],
+    [10, 10, "2026-06-09", "2026-07"],
+  ];
+  for (const [f, v, data, mes] of casos) equal(c.faturaDe(cartao({ dia_fechamento: f, dia_vencimento: v }), data), mes, `${f}/${v} ${data}`);
+});
+test("a compra sempre cai antes do fechamento da própria fatura e depois do anterior", () => {
+  for (let f = 1; f <= 31; f++) for (const v of [1, 5, 10, 20, 28, 31]) for (let d = 0; d < 400; d += 1) {
+    const k = cartao({ dia_fechamento: f, dia_vencimento: v }), data = c.isoLocal(new Date(2027, 11, 1 + d)), mes = c.faturaDe(k, data);
+    ok(data < c.datasDaFatura(k, mes).fechamento && data >= c.datasDaFatura(k, c.somarMesAno(mes, -1)).fechamento, `${f}/${v} ${data} ${mes}`);
+    ok(c.inicioDoCiclo(k, data) <= data && c.faturaDe(k, c.inicioDoCiclo(k, data)) === mes, `ciclo ${f}/${v} ${data}`);
+  }
+});
+test("parcelas avançam uma fatura por vez, mesmo em fevereiro e na virada do ano", () => {
+  const serie = (data, n) => Array.from({ length: n }, (_, i) => desp(c.somarMeses(data, i), 10, { grupo_id: "g", parcela: i + 1 }));
+  const meses = (k, ls) => c.marcarFaturas(k, ls).map((l) => l.fatura_mes?.slice(0, 7) ?? null);
+  deepEqual(meses(cartao({ dia_fechamento: 29 }), serie("2026-01-28", 3)), ["2026-02", "2026-03", "2026-04"]);
+  deepEqual(meses(cartao(), serie("2026-11-20", 3)), ["2026-12", "2027-01", "2027-02"]);
+  deepEqual(meses(cartao({ acompanhar_desde: "2026-12-01" }), serie("2026-11-20", 3)), [null, "2027-01", "2027-02"]);
+  deepEqual(c.marcarFaturas(cartao(), serie("2026-11-20", 2), "2027-01").map((l) => l.fatura_mes), ["2027-01-01", "2027-02-01"]);
+});
+test("compra movida de fatura não volta sozinha", () => {
+  equal(c.marcarFaturas(cartao(), [desp("2026-11-20", 10, { fatura_mes: "2027-03-01" })])[0].fatura_mes, "2027-03-01");
+});
+test("situação da fatura, pagamento parcial, a mais e estorno", () => {
+  const k = cartao(), l = (v) => desp("2026-12-10", v, { fatura_mes: "2027-01-01" }), pg = (valor) => ({ data: "2027-01-05", valor, para_conta_id: "k", fatura_mes: "2027-01-01" });
+  const f = (ls, ts, hoje) => c.fatura(k, "2027-01", ls, ts, hoje);
+  equal(f([l(100)], [], "2026-12-24").situacao, "aberta");
+  equal(f([l(100)], [], "2026-12-25").situacao, "fechada");
+  equal(f([l(100)], [], "2027-01-05").situacao, "fechada");
+  equal(f([l(100)], [], "2027-01-06").situacao, "vencida");
+  equal(f([l(100)], [], "2026-11-01").situacao, "futura");
+  deepEqual([f([l(100)], [pg(40)], "2026-12-26")].map((x) => [x.falta, x.situacao])[0], [60, "fechada"]);
+  equal(f([l(100)], [pg(40), pg(60)], "2027-02-01").situacao, "paga");
+  equal(f([l(100), l(-20)], [pg(100)], "2027-02-01").falta, -20);
+  equal(f([], [], "2027-02-01").situacao, "fechada");
+});
+test("dívida inicial entra só na primeira fatura e o limite considera parcelas futuras", () => {
+  const k = cartao({ saldo_inicial: -200, acompanhar_desde: "2026-12-01" });
+  const ls = [1, 2, 3].map((n) => desp("2026-12-10", 100, { fatura_mes: `2027-0${n}-01` })), ts = [{ valor: 300, data: "2027-01-05", para_conta_id: "k", fatura_mes: "2027-01-01" }];
+  const fs = c.faturasDoCartao(k, ls, ts, "2026-12-22");
+  deepEqual(fs.map((f) => f.total), [300, 100, 100]);
+  equal(c.limiteDisponivel(k, fs), 800);
+});
+test("exemplo da auditoria: orçamento, faturas e caixa somam o mesmo", () => {
+  const k = cartao(), ls = c.marcarFaturas(k, c.dividir(300, 3).map((v, i) => desp(c.somarMeses("2026-12-20", i), v, { grupo_id: "g", parcela: i + 1 })));
+  deepEqual(["2026-12", "2027-01", "2027-02", "2027-03"].map((m) => [c.resumo(ls, m).saiu, c.fatura(k, m, ls, [], "2026-12-20").total]), [[100, 0], [100, 100], [100, 100], [0, 100]]);
+});
+test("restaurar backup: não duplica, liga por nome e serve em outra conta", () => {
+  const id = (x) => `novo-${x}`;
+  const copia = {
+    formato: "financeiro", versao: 1, categorias: [{ id: "c1", tipo: "despesa", nome: "Lazer", limite_mensal: 50, user_id: "u" }],
+    contas: [{ id: "a1", tipo: "conta", nome: "Pix" }], transferencias: [{ id: "t1", valor: 5, de_conta_id: "a1", para_conta_id: null }],
+    lancamentos: [{ id: "l1", valor: 1, categoria_id: "c1", conta_id: "a1", user_id: "u" }, { id: "l2", valor: 2, categoria_id: null, chave_importacao: "x" }],
+  };
+  const vazio = { categorias: [{ id: "z", tipo: "despesa", nome: "lazer " }], contas: [], lancamentos: [], transferencias: [] };
+  const p = c.planejarRestauracao(copia, vazio, id);
+  deepEqual(p.inserir.categorias, []);
+  deepEqual(p.atualizar.categorias, [{ id: "z", tipo: "despesa", nome: "Lazer", limite_mensal: 50 }]);
+  deepEqual(p.inserir.lancamentos[0], { id: "novo-l1", valor: 1, categoria_id: "z", conta_id: "novo-a1" });
+  equal(p.inserir.transferencias[0].de_conta_id, "novo-a1");
+  const depois = { categorias: vazio.categorias, contas: p.inserir.contas, lancamentos: p.inserir.lancamentos, transferencias: p.inserir.transferencias };
+  const nada = (atual) => deepEqual(Object.values(c.planejarRestauracao(copia, atual, id).inserir).map((x) => x.length), [0, 0, 0, 0]);
+  nada(depois); nada(copia);
+  throws(() => c.planejarRestauracao({}, vazio, id), /não é um backup/);
+});

@@ -146,7 +146,6 @@ td a, th a { color: inherit; text-underline-offset: 3px; }
 
 /* Ajustes */
 .ajuste { display: grid; grid-template-columns: minmax(0, 1fr) 7.5em 44px; gap: 8px; align-items: center; }
-.ajuste.conta { grid-template-columns: minmax(0, 1fr) 44px; }
 .ajuste + .ajuste { margin-top: 8px; }
 .adicionar { display: flex; gap: 8px; margin-top: 14px; } .adicionar .botao { flex: none; }
 .pilha { display: grid; gap: 12px; } .acoes { display: flex; flex-wrap: wrap; gap: 10px; }
@@ -156,6 +155,21 @@ td a, th a { color: inherit; text-underline-offset: 3px; }
 .segmentos span { display: grid; place-items: center; min-height: 40px; padding: 0 10px; border-radius: 9px; font-weight: 550; color: var(--tinta-2); cursor: pointer; }
 .segmentos :checked + span { background: var(--folha); color: var(--tinta); }
 .segmentos :focus-visible + span { outline: 2px solid var(--marca); outline-offset: 1px; }
+
+/* Contas e faturas */
+a.item { color: inherit; text-decoration: none; }
+li.item:hover { background: none; }
+.item .fim { display: flex; align-items: center; gap: 4px; margin-right: -12px; }
+.avisos { margin-bottom: 16px; }
+.limite { margin-top: 14px; }
+.saldo .botao { margin-top: 18px; }
+.folha > header .link { padding: 0; }
+.marcar { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
+.marcar input { width: 20px; height: 20px; min-height: 0; flex: none; accent-color: var(--marca); }
+.icone { color: inherit; }
+.menu .ir-ajustes { display: none; }
+.topo .atalho-ajustes { margin-right: -12px; }
+.topo .link + .atalho-ajustes { margin-left: -4px; }
 
 /* Diálogo */
 dialog { width: min(100%, 480px); max-width: none; max-height: 94dvh; margin: auto auto 0; padding: 0; border: 0; border-radius: 20px 20px 0 0; background: var(--folha); color: var(--tinta); box-shadow: var(--sombra); overflow-y: auto; }
@@ -175,6 +189,7 @@ dialog .acoes { margin-top: 4px; } dialog .acoes .botao { flex: 1; }
   .menu { inset: 0 auto 0 0; width: 208px; padding: 24px 14px; border: 0; display: flex; flex-direction: column; align-items: stretch; gap: 4px; }
   .menu a { display: flex; align-items: center; gap: 12px; padding: 10px 12px; font-size: 1rem; }
   .menu a:hover { background: var(--fundo); } .menu a[aria-current] { background: var(--marca-suave); }
+  .menu .ir-ajustes { display: flex; } .topo .atalho-ajustes { display: none; }
   .menu .novo { order: -1; width: auto; height: 48px; margin: 0 0 16px; display: flex; justify-content: center; align-items: center; gap: 8px; border-radius: 12px; font-weight: 600; }
   .menu .novo span { display: inline; } .menu .novo svg { width: 20px; height: 20px; }
   .grade.duas { grid-template-columns: 1.35fr 1fr; align-items: start; }
@@ -186,4 +201,9 @@ dialog .acoes { margin-top: 4px; } dialog .acoes .botao { flex: 1; }
 @media (prefers-reduced-motion: no-preference) {
   dialog[open] { animation: subir .22s cubic-bezier(.2, .8, .2, 1); }
   @keyframes subir { from { translate: 0 24px; opacity: 0; } }
+}
+@media (max-width: 380px) {
+  .topo { gap: 0; } .topo h1 { font-size: 1.125rem; }
+  .periodo { margin-left: -14px; } .periodo .icone { width: 38px; }
+  .periodo h1 { min-width: 8.6em; }
 }

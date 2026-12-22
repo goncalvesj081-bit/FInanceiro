@@ -20,10 +20,21 @@ Situação em 22/12/2026.
 
 ### Lançamentos
 - Lista do mês separada por dia, com busca e filtros por tipo e categoria.
-- Lançar, editar e excluir despesas e receitas.
+- Lançar, editar e excluir despesas, receitas e estornos.
 - Parcelar uma compra ou repetir um valor todo mês, de 2 a 60 meses.
 - Excluir só uma parcela, ou ela e as próximas.
 - Ao repetir uma descrição já usada, o app sugere a mesma categoria.
+
+### Contas, cartões e faturas
+- Saldo de cada conta e o total disponível hoje, a partir de um saldo que você informa.
+- Cartão com dia de fechamento, dia de vencimento e limite.
+- Cada compra no cartão entra na fatura certa, e dá para mover para outra.
+- Compra no dia do fechamento vai para a próxima fatura.
+- Parcelas entram em faturas seguidas.
+- Pagamento total ou parcial da fatura, sem contar como despesa.
+- Limite disponível, já descontando parcelas futuras.
+- Transferência entre contas.
+- Aviso na tela do mês quando uma fatura está fechada, vencida ou vence em até 7 dias.
 
 ### Ano
 - Quanto entrou, saiu e sobrou em cada mês e no total.
@@ -31,30 +42,33 @@ Situação em 22/12/2026.
 
 ### Ajustes
 - Categorias, com limite mensal opcional nas de despesa.
-- Contas e cartões.
-- Importar a planilha antiga do Google. Repetir a importação não duplica.
+- Importar a planilha antiga do Google. Repetir a importação não duplica, e no fim aparece o total de cada mês para conferir.
 - Tema claro, escuro ou automático.
+- Baixar um backup completo e restaurar.
 - Baixar tudo em CSV.
 
 ## Como funciona
 
 - O app é feito em HTML, CSS e JavaScript, sem etapa de build.
-- O banco tem três tabelas:
+- O banco tem quatro tabelas:
 
 | Tabela | O que guarda |
 | --- | --- |
-| `lancamentos` | Despesas e receitas: data, valor, descrição, categoria, conta e parcela |
+| `lancamentos` | Despesas e receitas: data, valor, descrição, categoria, conta, parcela e fatura |
 | `categorias` | Nome, tipo e limite mensal |
-| `contas` | Contas e cartões |
+| `contas` | Contas e cartões, com saldo inicial, limite, fechamento e vencimento |
+| `transferencias` | Transferências entre contas e pagamentos de fatura |
 
 - Excluir uma categoria ou conta não apaga os lançamentos. Eles só ficam sem categoria ou sem conta.
+- Uma conta com transferências ou pagamentos não pode ser excluída enquanto eles existirem.
+- O plano gratuito do Supabase não faz backup diário e pausa o projeto após cerca de 7 dias com pouco uso.
 - Os lançamentos novos vão só para o Supabase. A planilha do Google não é mais atualizada.
 
 A lista de arquivos e as instruções para mexer no código estão no [README](README.md).
 
 ## O que já foi testado
 
-- Cadastro de lançamentos, parcelas, edição, exclusão, busca, limites, importação e CSV, com uma imitação do Supabase e da planilha.
+- Cadastro de lançamentos, parcelas, edição, exclusão, busca, limites, importação, CSV, backup, cartões, faturas e pagamentos, com uma imitação do Supabase e da planilha.
 - Telas no celular e no computador, nos temas claro e escuro.
 - Proteção entre usuários, no banco de verdade.
 
@@ -63,12 +77,14 @@ A lista de arquivos e as instruções para mexer no código estão no [README](R
 - [ ] Site URL preenchido no Supabase
 - [x] Criar a conta e confirmar pelo e-mail
 - [ ] Recuperar a senha
-- [ ] Importar a planilha e comparar o total de um mês
+- [ ] Importar a planilha e comparar o total dos meses
+- [ ] Acompanhar uma fatura real, do fechamento ao pagamento
 
 ## O que ainda não tem
 
 - Uso sem internet
 - Gravação na planilha do Google junto com o Supabase
-- Fatura de cartão, com data de fechamento e vencimento
+- Orçamento mensal, projeção de saldo e metas
+- Juros, multa ou crédito passados automaticamente de uma fatura para outra
 - Repetição sem data para acabar
 - Editar várias parcelas de uma vez
