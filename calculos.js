@@ -103,6 +103,51 @@ export function comparar(lancamentos, anoMes, ateDia) {
   return antes.length ? arredondar(soma(gastos(anoMes)) - soma(antes)) : null;
 }
 
+/* ---------- Orçamento ---------- */
+// Vale a linha mais recente até o mês. Nulo quando não há plano, ou quando ele foi encerrado com zero.
+export function planejado(orcamentos, mes, categoria_id = null) {
+  const linha = orcamentos.filter((o) => (o.categoria_id ?? null) === categoria_id && o.mes.slice(0, 7) <= mes)
+    .reduce((a, b) => (!a || b.mes > a.mes ? b : a), null);
+  return linha?.valor || null;
+}
+// Compara o plano com os gastos do mês. O que tem data depois de hoje já está comprometido.
+// Sem total definido, a conta considera só as categorias planejadas; o resto aparece em `fora`.
+export function orcamentoDoMes(orcamentos, categorias, lancamentos, mes, hoje) {
+  const gastos = lancamentos.filter((l) => l.tipo === "despesa" && l.data.startsWith(mes));
+  const somar = (ls) => ({ gasto: soma(ls.filter((l) => l.data <= hoje)), comprometido: soma(ls.filter((l) => l.data > hoje)) });
+  const cats = categorias.filter((c) => c.tipo === "despesa"), ids = new Set(cats.map((c) => c.id));
+  const itens = [...cats.map((c) => ({ id: c.id, nome: c.nome, plano: planejado(orcamentos, mes, c.id), ...somar(gastos.filter((l) => l.categoria_id === c.id)) })),
+    { id: "nenhuma", nome: "Sem categoria", plano: null, ...somar(gastos.filter((l) => !ids.has(l.categoria_id))) }]
+    .map((i) => ({ ...i, usado: arredondar(i.gasto + i.comprometido) }));
+  const comPlano = itens.filter((i) => i.plano), distribuido = arredondar(comPlano.reduce((t, i) => t + i.plano, 0));
+  const total = planejado(orcamentos, mes), base = total ? itens : comPlano;
+  const juntar = (k, xs) => arredondar(xs.reduce((t, i) => t + i[k], 0));
+  const plano = total ?? (distribuido || null), usado = juntar("usado", base);
+  return { total, distribuido, plano, itens, usado, gasto: juntar("gasto", base), comprometido: juntar("comprometido", base),
+    livre: plano == null ? null : arredondar(plano - usado), fora: total ? 0 : juntar("usado", itens.filter((i) => !i.plano)) };
+}
+// Linhas a gravar. `valores` é um Map de categoria (nulo para o total) para valor ou nulo.
+// Só neste mês: o mês seguinte guarda o plano que já valia. Em diante: iguala os meses à frente.
+export function gravarOrcamento(orcamentos, mes, valores, soEsteMes) {
+  const linhas = [], seguinte = somarMesAno(mes, 1);
+  for (const [categoria_id, novo] of valores) {
+    const minhas = orcamentos.filter((o) => (o.categoria_id ?? null) === categoria_id), atual = planejado(orcamentos, mes, categoria_id);
+    const por = (m, valor) => linhas.push({ mes: `${m}-01`, categoria_id, valor: valor ?? 0 });
+    if (novo !== atual) por(mes, novo);
+    if (soEsteMes) { if (novo !== atual && !minhas.some((o) => o.mes.slice(0, 7) === seguinte)) por(seguinte, atual); }
+    else minhas.filter((o) => o.mes.slice(0, 7) > mes && (o.valor || null) !== novo).forEach((o) => por(o.mes.slice(0, 7), novo));
+  }
+  return linhas;
+}
+// Média mensal por categoria nos 3 meses anteriores que tiveram gastos, arredondada para cima de 10 em 10.
+export function mediaPorCategoria(lancamentos, mes) {
+  const gastos = lancamentos.filter((l) => l.tipo === "despesa");
+  const meses = [1, 2, 3].map((n) => somarMesAno(mes, -n)).filter((m) => gastos.some((l) => l.data.startsWith(m)));
+  const total = new Map();
+  for (const l of gastos) if (l.categoria_id && meses.includes(l.data.slice(0, 7))) total.set(l.categoria_id, arredondar((total.get(l.categoria_id) ?? 0) + l.valor));
+  return new Map([...total].filter(([, v]) => v > 0).map(([id, v]) => [id, Math.ceil(v / meses.length / 10) * 10]));
+}
+
 /* ---------- Contas ---------- */
 // Saldo no fim do dia `ate`. Nulo enquanto a conta não tem ponto de partida.
 export function saldoConta(conta, lancamentos, transferencias, ate, rendimentos = []) {
@@ -244,7 +289,7 @@ export function planejarRestauracao(copia, atual, novoId) {
   const ref = (id) => (id ? ids.get(id) ?? null : null);
   const chaves = new Set(atual.lancamentos.map((l) => l.chave_importacao).filter(Boolean));
   const falta = (t) => {
-    if (!copia[t]) return []; // backup anterior aos rendimentos
+    if (!copia[t]) return []; // backup de antes desta tabela existir
     const tem = new Set(atual[t].map((x) => x.id));
     return copia[t].filter((x) => !tem.has(x.id) && !tem.has(novoId(x.id)));
   };
@@ -253,5 +298,7 @@ export function planejarRestauracao(copia, atual, novoId) {
   inserir.transferencias = falta("transferencias")
     .map((x) => ({ ...limpar(x), id: novoId(x.id), de_conta_id: ref(x.de_conta_id), para_conta_id: ref(x.para_conta_id) }));
   inserir.rendimentos = falta("rendimentos").map((x) => ({ ...limpar(x), id: novoId(x.id), conta_id: ref(x.conta_id) }));
+  const chave = (o) => `${o.mes.slice(0, 7)} ${o.categoria_id ?? ""}`, planos = new Set((atual.orcamentos ?? []).map(chave));
+  inserir.orcamentos = falta("orcamentos").map((o) => ({ ...limpar(o), id: novoId(o.id), categoria_id: ref(o.categoria_id) })).filter((o) => !planos.has(chave(o)));
   return { inserir, atualizar };
 }

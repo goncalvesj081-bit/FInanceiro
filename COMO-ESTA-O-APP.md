@@ -16,7 +16,15 @@ Situação em 22/12/2026.
 - Quanto sobra no mês e quanto dá para gastar por dia até o fim dele.
 - Comparação com o mês anterior, até o mesmo dia.
 - Gráfico de gasto por dia. Tocar num dia mostra os lançamentos dele.
-- Gastos por categoria, com aviso quando passa do limite.
+- Gastos por categoria, com aviso quando passa do planejado.
+
+### Orçamento
+- Total para gastar no mês, valores por categoria, ou os dois. Só com categorias, o plano é a soma delas.
+- Vale só no mês escolhido ou dele em diante. Mudar um mês não altera os anteriores.
+- Mostra o que já foi gasto, o que está por vir e quanto ainda dá para usar, no mês e por dia.
+- Gastos lançados com data futura, como contas e parcelas, já ficam reservados.
+- Sugere valores pela média dos últimos 3 meses com gastos.
+- Parcelas de compras anteriores ao app não entram no orçamento. A tela avisa quando existem.
 
 ### Lançamentos
 - Lista do mês separada por dia, com busca e filtros por tipo e categoria.
@@ -44,7 +52,7 @@ Situação em 22/12/2026.
 - Gastos do ano por categoria.
 
 ### Ajustes
-- Categorias, com limite mensal opcional nas de despesa.
+- Categorias de despesa e de receita.
 - Importar a planilha antiga do Google. Repetir a importação não duplica, e no fim aparece o total de cada mês para conferir.
 - Tema claro, escuro ou automático.
 - Baixar um backup completo e restaurar.
@@ -53,16 +61,18 @@ Situação em 22/12/2026.
 ## Como funciona
 
 - O app é feito em HTML, CSS e JavaScript, sem etapa de build.
-- O banco tem cinco tabelas:
+- O banco tem seis tabelas:
 
 | Tabela | O que guarda |
 | --- | --- |
 | `lancamentos` | Despesas e receitas: data, valor, descrição, categoria, conta, parcela e fatura |
-| `categorias` | Nome, tipo e limite mensal |
+| `categorias` | Nome e tipo |
 | `contas` | Contas e cartões, com saldo inicial, limite, fechamento e vencimento |
 | `transferencias` | Transferências entre contas e pagamentos de fatura |
 | `rendimentos` | Quanto cada caixinha rendeu entre uma atualização e outra |
+| `orcamentos` | Quanto se planeja gastar, no total ou por categoria. Vale do mês em diante, até o próximo valor |
 
+- Excluir uma categoria apaga o orçamento dela.
 - Excluir uma categoria ou conta não apaga os lançamentos. Eles só ficam sem categoria ou sem conta.
 - Uma conta com transferências ou pagamentos não pode ser excluída enquanto eles existirem.
 - O plano gratuito do Supabase não faz backup diário e pausa o projeto após cerca de 7 dias com pouco uso.
@@ -72,7 +82,7 @@ A lista de arquivos e as instruções para mexer no código estão no [README](R
 
 ## O que já foi testado
 
-- Cadastro de lançamentos, parcelas, edição, exclusão, busca, limites, importação, CSV, backup, cartões, faturas e pagamentos, com uma imitação do Supabase e da planilha.
+- Cadastro de lançamentos, parcelas, edição, exclusão, busca, orçamento, importação, CSV, backup, cartões, faturas e pagamentos, com uma imitação do Supabase e da planilha.
 - Telas no celular e no computador, nos temas claro e escuro.
 - Proteção entre usuários, no banco de verdade.
 
@@ -88,7 +98,7 @@ A lista de arquivos e as instruções para mexer no código estão no [README](R
 
 - Uso sem internet
 - Gravação na planilha do Google junto com o Supabase
-- Orçamento mensal, projeção de saldo e metas
+- Projeção de saldo e metas
 - Juros, multa ou crédito passados automaticamente de uma fatura para outra
 - Repetição sem data para acabar
 - Editar várias parcelas de uma vez

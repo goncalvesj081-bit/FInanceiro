@@ -2,7 +2,8 @@ import {
   isoLocal, iso, diasNoMes, somarMeses, somarMesAno, soma, lerValor, dividir, converterPlanilha, mesmoNome,
   resumo, porDia as gastoPorDia, comparar, saldoConta, extratoCaixinha, datasDaFatura, faturaDe, inicioDoCiclo, marcarFaturas,
   fatura, faturasDoCartao, limiteDisponivel, limiteUsado, faturasAjustaveis, ajustarComBanco, planejarRestauracao,
-} from "./calculos.js?v=6";
+  planejado, orcamentoDoMes, gravarOrcamento, mediaPorCategoria,
+} from "./calculos.js?v=7";
 
 // Chave pública: quem protege os dados são as regras por usuário no banco (RLS).
 const SUPABASE_URL = "https://vsbwjxleruixyfsrbjmq.supabase.co";
@@ -20,7 +21,7 @@ const SEMANA = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "S�
 const app = document.getElementById("app");
 const dialogo = document.getElementById("dialogo");
 const E = {
-  usuario: null, lancamentos: [], categorias: [], contas: [], transferencias: [], rendimentos: [],
+  usuario: null, lancamentos: [], categorias: [], contas: [], transferencias: [], rendimentos: [], orcamentos: [],
   mes: isoLocal(new Date()).slice(0, 7), dia: null,
   filtro: { busca: "", tipo: "", categoria: "" },
 };
@@ -46,6 +47,7 @@ const cartoes = () => E.contas.filter((c) => c.tipo === "cartao");
 const correntes = () => E.contas.filter((c) => c.tipo === "conta");
 const caixinhas = () => E.contas.filter((c) => c.tipo === "caixinha");
 const saldoDe = (c, ate = hoje()) => saldoConta(c, E.lancamentos, E.transferencias, ate, E.rendimentos);
+const orcamentoDe = (am) => orcamentoDoMes(E.orcamentos, E.categorias, E.lancamentos, am, hoje());
 const dataCurta = (d) => `${d.slice(8)}/${d.slice(5, 7)}${d.slice(0, 4) === hoje().slice(0, 4) ? "" : `/${d.slice(0, 4)}`}`;
 const faturasDe = (c) => faturasDoCartao(c, E.lancamentos, E.transferencias, hoje());
 // "#fatura/<cartão>/<mês>" mantém o botão voltar funcionando dentro das faturas.
@@ -54,7 +56,7 @@ function rota() {
   const [r, id] = partes();
   if (r === "fatura") return conta(id)?.tipo === "cartao" ? r : "contas";
   if (r === "caixinha") return conta(id)?.tipo === "caixinha" && conta(id).acompanhar_desde ? r : "contas";
-  return ["mes", "lancamentos", "contas", "ano", "ajustes"].includes(r) ? r : "mes";
+  return ["mes", "orcamento", "lancamentos", "contas", "ano", "ajustes"].includes(r) ? r : "mes";
 }
 
 const TRACOS = {
@@ -105,10 +107,10 @@ async function executar(botao, acao) {
 }
 
 /* ---------- Dados ---------- */
-async function buscarTudo(tabela) {
+async function buscarTudo(tabela, ordem = "data") {
   const tudo = [], pagina = 1000;
   for (let i = 0; ; i += pagina) {
-    const parte = await ok(sb.from(tabela).select("*").order("data", { ascending: false })
+    const parte = await ok(sb.from(tabela).select("*").order(ordem, { ascending: false })
       .order("criado_em", { ascending: false }).order("id").range(i, i + pagina - 1));
     tudo.push(...parte);
     if (parte.length < pagina) return tudo.map((l) => ({ ...l, valor: Number(l.valor) }));
@@ -118,8 +120,8 @@ async function emLotes(linhas, gravar, tamanho = 500) {
   for (let i = 0; i < linhas.length; i += tamanho) await gravar(linhas.slice(i, i + tamanho));
 }
 async function carregar() {
-  let [ls, ts, rs, cats, contas] = await Promise.all([
-    buscarTudo("lancamentos"), buscarTudo("transferencias"), buscarTudo("rendimentos"), ok(sb.from("categorias").select("*")), ok(sb.from("contas").select("*")),
+  let [ls, ts, rs, orcs, cats, contas] = await Promise.all([
+    buscarTudo("lancamentos"), buscarTudo("transferencias"), buscarTudo("rendimentos"), buscarTudo("orcamentos", "mes"), ok(sb.from("categorias").select("*")), ok(sb.from("contas").select("*")),
   ]);
   if (!cats.length && !ls.length) {
     const novas = Object.entries(CATEGORIAS_INICIAIS).flatMap(([tipo, nomes]) => nomes.map((nome) => ({ tipo, nome })));
@@ -130,6 +132,7 @@ async function carregar() {
   E.categorias = cats.sort(porNome);
   E.transferencias = ts;
   E.rendimentos = rs;
+  E.orcamentos = orcs;
   E.contas = contas.map((c) => ({ ...c, saldo_inicial: Number(c.saldo_inicial), limite: c.limite == null ? null : Number(c.limite) })).sort(porNome);
 }
 async function recarregar() { await carregar(); desenhar(); }
@@ -180,13 +183,13 @@ const PAGINAS = { mes: "Mês", lancamentos: "Lançamentos", contas: "Contas", an
 function desenhar() {
   if (!E.usuario) return;
   const r = rota();
-  const ativa = ["fatura", "caixinha"].includes(r) ? "contas" : r;
+  const ativa = ["fatura", "caixinha"].includes(r) ? "contas" : r === "orcamento" ? "mes" : r;
   const link = (p) => `<a href="#${p}" class="ir-${p}" ${p === ativa ? 'aria-current="page"' : ""}>${svg(p)}${PAGINAS[p]}</a>`;
   app.innerHTML = `
     <nav class="menu" aria-label="Principal">${link("mes")}${link("lancamentos")}
       <button class="novo" data-acao="novo" aria-label="Novo lançamento">${svg("mais")}<span>Lançar</span></button>
       ${link("contas")}${link("ano")}${link("ajustes")}</nav>
-    <main class="quadro">${{ mes: telaMes, lancamentos: telaLancamentos, contas: telaContas, fatura: telaFatura, caixinha: telaCaixinha, ano: telaAno, ajustes: telaAjustes }[r]()}</main>`;
+    <main class="quadro">${{ mes: telaMes, orcamento: telaOrcamento, lancamentos: telaLancamentos, contas: telaContas, fatura: telaFatura, caixinha: telaCaixinha, ano: telaAno, ajustes: telaAjustes }[r]()}</main>`;
   if (r === "lancamentos") ligarFiltros();
 }
 const ATALHO_AJUSTES = `<a class="icone atalho-ajustes" href="#ajustes" aria-label="Ajustes">${svg("ajustes")}</a>`;
@@ -209,7 +212,7 @@ function telaMes() {
   const ls = doMes(E.mes), gastos = despesas(ls), { entrou, saiu, saldo } = resumo(E.lancamentos, E.mes);
   if (!ls.length) {
     return `${topoPeriodo()}${avisosFatura()}<div class="vazio"><p>Nenhum lançamento em ${nomeMes(E.mes).toLowerCase()}. ${E.lancamentos.length ? "" : "Comece lançando seu salário e os gastos de hoje, ou traga o histórico da planilha em Ajustes."}</p>
-      <button class="botao" data-acao="novo">Lançar agora</button></div>`;
+      <button class="botao" data-acao="novo">Lançar agora</button></div>${blocoOrcamento()}`;
   }
   const maior = Math.max(entrou, saiu);
   const [a, m] = E.mes.split("-").map(Number), total = diasNoMes(a, m);
@@ -232,6 +235,7 @@ function telaMes() {
     <section class="saldo"><p>${atual ? "Sobra do mês" : "Resultado do mês"}</p>
       <p class="valor ${saldo < 0 ? "alerta" : ""}">${R(saldo)}</p><p class="frase">${frase}</p>
       <dl class="fluxo">${fluxo("Entrou", entrou, "receita")}${fluxo("Saiu", saiu, "despesa")}</dl></section>
+    ${blocoOrcamento()}
     <div class="grade duas">${blocoDias(gastos, total, atual ? diaHoje : null)}${blocoCategorias(gastos, saiu)}</div>`;
 }
 // Faturas fechadas sem pagamento, ou abertas que vencem em até 7 dias.
@@ -256,14 +260,60 @@ function blocoDias(gastos, total, diaHoje) {
     <div class="detalhe-dia"><div class="linha"><h3>${semana}, dia ${sel}${E.dia || !gastos.length ? "" : ", o maior do mês"}</h3><span class="num">${R(porDia[sel - 1])}</span></div>
       ${doDia.length ? `<ul class="lista">${doDia.map((l) => itemLista(l)).join("")}</ul>` : '<p class="fraco">Nenhum gasto neste dia.</p>'}</div></section>`;
 }
+function trilhoOrcamento(plano, gasto, comprometido) {
+  const parte = (v) => Math.min(Math.max(v / plano, 0) * 100, 100), g = parte(gasto);
+  return `<div class="trilho ${gasto + comprometido > plano ? "passou" : ""}"><i style="width:${g}%"></i><i class="previsto" style="width:${Math.min(parte(comprometido), 100 - g)}%"></i></div>`;
+}
+function blocoOrcamento() {
+  const o = orcamentoDe(E.mes);
+  if (!o.plano) {
+    return `<section class="folha resumo-orcamento"><header><h2>Orçamento</h2><button class="link" data-acao="editar-orcamento">Definir</button></header>
+      <p class="fraco">Planeje quanto quer gastar em ${nomeMes(E.mes).toLowerCase()} e veja quanto ainda pode usar.</p></section>`;
+  }
+  const passaram = o.itens.filter((i) => i.plano && i.usado > i.plano);
+  return `<section class="folha resumo-orcamento"><header><h2>Orçamento</h2><a class="link" href="#orcamento">Ver detalhes</a></header>
+    <div class="linha"><span>${o.livre < 0 ? "Passou do planejado" : "Ainda livre"}</span><span class="num ${o.livre < 0 ? "alerta" : ""}">${R(Math.abs(o.livre))}</span></div>
+    ${trilhoOrcamento(o.plano, o.gasto, o.comprometido)}
+    <span class="fraco">${R(o.usado)} de ${R(o.plano)}${o.comprometido > 0 && o.gasto ? `, com ${R(o.comprometido)} ainda por vir` : ""}</span>
+    ${passaram.length ? `<p class="alerta">${passaram.length === 1 ? `${esc(passaram[0].nome)} passou` : `${passaram.length} categorias passaram`} do planejado.</p>` : ""}</section>`;
+}
+function telaOrcamento() {
+  const o = orcamentoDe(E.mes), atual = hoje().slice(0, 7), nome = nomeMes(E.mes).toLowerCase();
+  if (!o.plano) {
+    return `${topoPeriodo()}<div class="vazio"><p>Você ainda não planejou ${nome}. Defina quanto quer gastar no total, por categoria, ou os dois.</p>
+      <button class="botao principal" data-acao="editar-orcamento">Definir orçamento</button></div>`;
+  }
+  const passou = o.livre < 0, fim = `${diasNoMes(...E.mes.split("-").map(Number))}/${E.mes.slice(5)}`;
+  const frases = [];
+  if (passou) frases.push("Os gastos passaram do que você planejou.");
+  else if (E.mes === atual && o.livre > 0) frases.push(`Dá <strong>${R(gastoPorDia(o.livre, hoje()))} por dia</strong> até ${fim}, já separando o que está por vir.`);
+  if (o.fora > 0) frases.push(`Mais ${R(o.fora)} foram para categorias sem orçamento.`);
+  if (o.total && o.distribuido > o.total) frases.push(`As categorias somam ${R(o.distribuido)}, mais que o total planejado.`);
+  else if (o.total && o.distribuido && o.total > o.distribuido) frases.push(`${R(o.total - o.distribuido)} do total não estão em nenhuma categoria.`);
+  const antigas = soma(cartoes().map((c) => ({ valor: c.faturas_iniciais?.[E.mes] ?? 0 })));
+  const linha = (i) => `<li><a href="#lancamentos" data-acao="ver-categoria" data-id="${i.id}"><div class="linha"><span>${esc(i.nome)}</span><span class="num">${R(i.usado)}</span></div>
+    ${i.plano ? `${trilhoOrcamento(i.plano, i.gasto, i.comprometido)}<span class="${i.usado > i.plano ? "alerta" : "fraco"}">${i.usado > i.plano ? `Passou ${R(i.usado - i.plano)} de` : `Restam ${R(i.plano - i.usado)} de`} ${R(i.plano)}${i.comprometido > 0 ? `, com ${R(i.comprometido)} por vir` : ""}</span>` : ""}</a></li>`;
+  const com = o.itens.filter((i) => i.plano).sort((a, b) => b.usado / b.plano - a.usado / a.plano), sem = o.itens.filter((i) => !i.plano && i.usado).sort((a, b) => b.usado - a.usado);
+  const previstos = despesas(doMes(E.mes)).filter((l) => l.data > hoje()).reverse();
+  return `${topoPeriodo()}<section class="saldo"><p>${passou ? "Acima do orçamento" : E.mes < atual ? "Sobrou do orçamento" : "Ainda dá para gastar"}</p>
+      <p class="valor ${passou ? "alerta" : ""}">${R(Math.abs(o.livre))}</p>${frases.length ? `<p class="frase">${frases.join(" ")}</p>` : ""}
+      ${trilhoOrcamento(o.plano, o.gasto, o.comprometido)}
+      <dl class="separado"><div><dt>Planejado</dt><dd class="num">${R(o.plano)}</dd></div><div><dt>Já gasto</dt><dd class="num" id="orc-gasto">${R(o.gasto)}</dd></div>${E.mes >= atual ? `<div><dt>Por vir</dt><dd class="num" id="orc-previsto">${R(o.comprometido)}</dd></div>` : ""}</dl>
+      <div class="acoes"><button class="botao" data-acao="editar-orcamento">Editar orçamento</button><a class="botao" href="#mes">Voltar ao mês</a></div>
+      ${antigas > 0 ? `<p class="fraco nota">A fatura deste mês também traz ${R(antigas)} de compras feitas antes do app. Esse valor não entra no orçamento, mas vai sair da sua conta.</p>` : ""}</section>
+    <div class="grade duas"><section class="folha"><header><h2>Por categoria</h2></header>
+        ${com.length ? `<ul class="categorias">${com.map(linha).join("")}</ul>` : '<p class="fraco">Você planejou só o total. Em Editar, dá para dividir por categoria.</p>'}
+        ${sem.length ? `<h3 class="sub">Sem orçamento</h3><ul class="categorias">${sem.map(linha).join("")}</ul>` : ""}</section>
+      ${E.mes >= atual ? `<section class="folha"><header><h2>Gastos por vir</h2><button class="link" data-acao="prever">Prever gasto</button></header>
+        ${previstos.length ? `<ul class="lista">${previstos.map((l) => itemLista(l, true)).join("")}</ul>` : '<p class="fraco">Nada previsto. Lance contas e parcelas com a data em que vão acontecer, e elas já ficam reservadas aqui.</p>'}</section>` : ""}</div>`;
+}
 function blocoCategorias(gastos, saiu) {
-  const grupos = E.categorias.filter((c) => c.tipo === "despesa").map((c) => ({ id: c.id, nome: c.nome, limite: Number(c.limite_mensal) || 0, total: soma(gastos.filter((l) => l.categoria_id === c.id)) }));
-  grupos.push({ id: "nenhuma", nome: "Sem categoria", limite: 0, total: soma(gastos.filter((l) => !E.categorias.some((c) => c.id === l.categoria_id))) });
+  const grupos = orcamentoDe(E.mes).itens.map((i) => ({ id: i.id, nome: i.nome, limite: i.plano ?? 0, total: i.usado }));
   const visiveis = grupos.filter((g) => g.total || g.limite).sort((x, y) => y.total - x.total);
   const max = Math.max(...visiveis.map((g) => g.total), 1);
   const linhas = visiveis.map((g) => {
     const passou = g.limite && g.total > g.limite;
-    const nota = g.limite ? (passou ? `<span class="alerta">Passou ${R(g.total - g.limite)} do limite de ${R0(g.limite)}</span>` : `Restam ${R(g.limite - g.total)} de ${R0(g.limite)}`) : g.total > 0 && saiu > 0 ? `${Math.round((g.total / saiu) * 100)}% dos gastos` : "Mais estornos do que gastos";
+    const nota = g.limite ? (passou ? `<span class="alerta">Passou ${R(g.total - g.limite)} dos ${R0(g.limite)} planejados</span>` : `Restam ${R(g.limite - g.total)} de ${R0(g.limite)}`) : g.total > 0 && saiu > 0 ? `${Math.round((g.total / saiu) * 100)}% dos gastos` : "Mais estornos do que gastos";
     return `<li><a href="#lancamentos" data-acao="ver-categoria" data-id="${g.id}"><div class="linha"><span>${esc(g.nome)}</span><span class="num">${R(g.total)}</span></div>
       <div class="trilho ${passou ? "passou" : ""}"><i style="width:${Math.min(Math.max(g.total / (g.limite || max), 0) * 100, 100)}%"></i></div><span class="fraco">${nota}</span></a></li>`;
   });
@@ -325,13 +375,12 @@ function telaAno() {
 function telaAjustes() {
   const tema = document.documentElement.dataset.tema || "";
   const cat = (c) => `<li class="ajuste"><input data-muda="categoria" data-id="${c.id}" value="${esc(c.nome)}" maxlength="60" aria-label="Nome da categoria">
-    ${c.tipo === "despesa" ? `<input data-muda="limite" data-id="${c.id}" inputmode="decimal" placeholder="Sem limite" value="${editavel(c.limite_mensal)}" aria-label="Limite mensal de ${esc(c.nome)}">` : "<span></span>"}
     <button class="icone" data-acao="apagar-categoria" data-id="${c.id}" aria-label="Excluir ${esc(c.nome)}">${svg("lixo")}</button></li>`;
   const adicionar = (alvo, texto) => `<form class="adicionar" data-novo="${alvo}"><input name="nome" maxlength="60" placeholder="${texto}" aria-label="${texto}" required><button class="botao">Adicionar</button></form>`;
   const lista = (t) => E.categorias.filter((c) => c.tipo === t).map(cat).join("");
   return `<header class="topo"><h1>Ajustes</h1></header><div class="grade duas">
     <div class="grade">
-      <section class="folha"><header><h2>Categorias de despesa</h2><span class="fraco">Limite por mês</span></header><ul>${lista("despesa")}</ul>${adicionar("despesa", "Nova despesa")}</section>
+      <section class="folha"><header><h2>Categorias de despesa</h2><a class="link" href="#orcamento">Orçamento</a></header><ul>${lista("despesa")}</ul>${adicionar("despesa", "Nova despesa")}</section>
       <section class="folha"><header><h2>Categorias de receita</h2></header><ul>${lista("receita")}</ul>${adicionar("receita", "Nova receita")}</section>
     </div><div class="grade">
       <section class="folha pilha"><h2>Trazer dados da planilha</h2><p class="fraco">Copia despesas e receitas da planilha do Google para cá. A planilha não muda, e repetir a importação não duplica nada. No fim, aparece o total de cada mês para você conferir.</p>
@@ -439,8 +488,8 @@ function confirmar(titulo, texto, opcoes) {
   });
 }
 
-function formulario(l = null) {
-  const padrao = E.mes === hoje().slice(0, 7) ? hoje() : `${E.mes}-01`;
+function formulario(l = null, dia = null) {
+  const padrao = dia ?? (E.mes === hoje().slice(0, 7) ? hoje() : `${E.mes}-01`);
   const ini = l ?? { tipo: "despesa", data: padrao, descricao: "", categoria_id: "", conta_id: localStorage.getItem("financeiro.conta") || "" };
   const historico = [...new Set(E.lancamentos.map((x) => x.descricao).filter(Boolean))].slice(0, 200);
   abrirDialogo(`<form>
@@ -547,6 +596,51 @@ function formulario(l = null) {
     } else { dialogo.close(); E.mes = f.data.value.slice(0, 7); E.dia = null; }
     avisar(`${f.tipo.value === "despesa" && f.estorno.checked ? "Estorno salvo" : "Salvo"}: ${R(valor)}`);
     await executar(null, recarregar);
+  });
+}
+function formularioOrcamento() {
+  const mes = E.mes, cats = E.categorias.filter((c) => c.tipo === "despesa"), medias = mediaPorCategoria(E.lancamentos, mes);
+  const { entrou } = resumo(E.lancamentos, mes), nome = nomeMes(mes).toLowerCase();
+  const depois = [...new Set(E.orcamentos.map((o) => o.mes.slice(0, 7)).filter((m) => m > mes))].sort();
+  abrirDialogo(`<form><header><h2 id="dialogo-titulo">Orçamento de ${nome}</h2><button type="button" class="icone" data-fechar aria-label="Fechar">${svg("fechar")}</button></header>
+    <label class="campo"><span>Total para gastar no mês</span><input name="total" data-plano="" inputmode="decimal" autocomplete="off" value="${editavel(planejado(E.orcamentos, mes))}"></label>
+    <fieldset><legend>Por categoria</legend><p class="fraco">Preencha só as que quiser controlar.</p>
+      ${medias.size ? '<button type="button" class="botao" data-sugerir>Usar a média dos últimos meses</button>' : ""}
+      <div class="planos">${cats.map((c) => `<label><span>${esc(c.nome)}</span><input data-plano="${c.id}" inputmode="decimal" autocomplete="off" placeholder="Sem plano" value="${editavel(planejado(E.orcamentos, mes, c.id))}"></label>`).join("")}</div></fieldset>
+    <p data-soma aria-live="polite"></p>
+    <div class="segmentos" role="radiogroup" aria-label="Validade">${[["", "Deste mês em diante"], ["so", "Só neste mês"]].map(([v, n]) => `<label><input type="radio" name="vale" value="${v}" ${v ? "" : "checked"}><span>${n}</span></label>`).join("")}</div>
+    <p class="fraco" data-vale></p>
+    <div class="acoes"><button class="botao principal">Salvar</button></div></form>`);
+  const f = dialogo.querySelector("form"), campos = [...f.querySelectorAll("[data-plano]")];
+  const zero = (x) => /^0*([.,]0*)?$/.test(x.value.trim()), ler = (x) => (zero(x) ? null : lerValor(x.value));
+  const mostrar = () => {
+    campos.forEach((x) => x.setCustomValidity(""));
+    const somado = soma(campos.slice(1).map((x) => ({ valor: ler(x) ?? 0 }))), total = ler(f.total), plano = total ?? somado, partes = [];
+    f.total.placeholder = somado ? `Soma das categorias: ${editavel(somado)}` : "0,00";
+    if (total && somado > total) partes.push(`<span class="alerta">As categorias somam ${R(somado)}, ${R(somado - total)} a mais que o total.</span>`);
+    else if (somado) partes.push(`As categorias somam <strong>${R(somado)}</strong>.${total && total > somado ? ` Sobram ${R(total - somado)} para o resto.` : ""}`);
+    if (entrou > 0 && plano > entrou) partes.push(`<span class="alerta">O plano passa dos ${R(entrou)} que entraram em ${nome}.</span>`);
+    f.querySelector("[data-soma]").innerHTML = partes.join(" ");
+    f.querySelector("[data-soma]").hidden = !partes.length;
+    f.querySelector("[data-vale]").textContent = f.vale.value ? "Os outros meses continuam como estão." : depois.length ? `Os meses seguintes ficam iguais, inclusive os que você já ajustou à parte.` : "Os meses anteriores não mudam.";
+  };
+  mostrar();
+  f.addEventListener("input", mostrar);
+  f.querySelector("[data-sugerir]")?.addEventListener("click", () => {
+    const vazios = campos.slice(1).filter((x) => zero(x) && medias.has(x.dataset.plano));
+    vazios.forEach((x) => { x.value = editavel(medias.get(x.dataset.plano)); });
+    mostrar();
+    avisar(vazios.length ? "Preenchi os campos vazios, arredondando para cima. Ajuste como quiser." : "Todas as categorias com gastos já têm valor.");
+  });
+  f.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const ruim = campos.find((x) => !zero(x) && !lerValor(x.value));
+    if (ruim) { ruim.setCustomValidity("Digite um valor como 1.250,00, ou deixe vazio."); return ruim.reportValidity(); }
+    const linhas = gravarOrcamento(E.orcamentos, mes, new Map(campos.map((x) => [x.dataset.plano || null, ler(x)])), Boolean(f.vale.value));
+    executar(ev.submitter, async () => {
+      if (linhas.length) await ok(sb.from("orcamentos").upsert(linhas, { onConflict: "user_id,mes,categoria_id" }));
+      await recarregar();
+    }).then((deu) => { if (deu) { dialogo.close(); avisar("Orçamento salvo."); } });
   });
 }
 function formularioConta(c = null, tipoNovo = "conta") {
@@ -727,7 +821,7 @@ function formularioTransferencia(pagar = null, modo = "", pote = "") {
 }
 async function excluirItem(tabela, item) {
   const cat = tabela === "categorias", usos = E.lancamentos.filter((l) => (cat ? l.categoria_id : l.conta_id) === item.id).length;
-  const r = await confirmar(`Excluir ${item.nome}?`, usos ? `${usos === 1 ? "1 lançamento continua salvo, mas fica" : `${usos} lançamentos continuam salvos, mas ficam`} ${cat ? "sem categoria" : "sem conta e fora das faturas"}.` : "Nenhum lançamento usa este item.", [["sim", "Excluir"]]);
+  const r = await confirmar(`Excluir ${item.nome}?`, (usos ? `${usos === 1 ? "1 lançamento continua salvo, mas fica" : `${usos} lançamentos continuam salvos, mas ficam`} ${cat ? "sem categoria" : "sem conta e fora das faturas"}.` : "Nenhum lançamento usa este item.") + (cat && E.orcamentos.some((o) => o.categoria_id === item.id) ? " O orçamento desta categoria é apagado, inclusive o dos meses passados." : ""), [["sim", "Excluir"]]);
   if (r) await executar(null, async () => { await ok(sb.from(tabela).delete().eq("id", item.id)); await recarregar(); });
 }
 async function criarCategoria(tipo, nome) {
@@ -801,8 +895,8 @@ function baixar(conteudo, nome, tipo) {
 }
 async function baixarBackup() {
   await carregar();
-  const { categorias, contas, lancamentos, transferencias, rendimentos } = E;
-  baixar(JSON.stringify({ formato: "financeiro", versao: 1, criado_em: new Date().toISOString(), categorias, contas, lancamentos, transferencias, rendimentos }), `financeiro-backup-${hoje()}.json`, "application/json");
+  const { categorias, contas, lancamentos, transferencias, rendimentos, orcamentos } = E;
+  baixar(JSON.stringify({ formato: "financeiro", versao: 1, criado_em: new Date().toISOString(), categorias, contas, lancamentos, transferencias, rendimentos, orcamentos }), `financeiro-backup-${hoje()}.json`, "application/json");
   avisar(`Backup com ${lancamentos.length} lançamentos. Guarde fora deste aparelho.`);
 }
 async function restaurarBackup(arquivo) {
@@ -811,7 +905,7 @@ async function restaurarBackup(arquivo) {
   await carregar();
   // Identificador derivado do original e do usuário: restaurar de novo não duplica.
   const novos = new Map();
-  for (const t of ["categorias", "contas", "lancamentos", "transferencias", "rendimentos"]) for (const x of copia?.[t] ?? []) {
+  for (const t of ["categorias", "contas", "lancamentos", "transferencias", "rendimentos", "orcamentos"]) for (const x of copia?.[t] ?? []) {
     const h = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${E.usuario.id}:${x.id}`)))].map((b) => b.toString(16).padStart(2, "0")).join("");
     novos.set(x.id, `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`);
   }
@@ -819,7 +913,7 @@ async function restaurarBackup(arquivo) {
   const r = await confirmar("Restaurar este backup?", `Entram ${inserir.lancamentos.length} lançamentos e ${inserir.transferencias.length} transferências que não estão aqui. Nada é apagado.`, [["sim", "Restaurar"]]);
   if (!r) return;
   for (const t of ["categorias", "contas"]) for (const { id, ...campos } of atualizar[t]) await ok(sb.from(t).update(campos).eq("id", id));
-  for (const t of ["categorias", "contas", "lancamentos", "transferencias", "rendimentos"]) await emLotes(inserir[t], (parte) => ok(sb.from(t).insert(parte)));
+  for (const t of ["categorias", "contas", "lancamentos", "transferencias", "rendimentos", "orcamentos"]) await emLotes(inserir[t], (parte) => ok(sb.from(t).insert(parte)));
   await recarregar();
   avisar("Backup restaurado.");
 }
@@ -836,6 +930,11 @@ app.addEventListener("click", async (ev) => {
   if (!el) return;
   const { acao, id } = el.dataset;
   if (acao === "novo") formulario();
+  if (acao === "editar-orcamento") formularioOrcamento();
+  if (acao === "prever") {
+    const amanha = isoLocal(new Date(Date.now() + 864e5));
+    formulario(null, amanha.startsWith(E.mes) || E.mes > amanha.slice(0, 7) ? (amanha.startsWith(E.mes) ? amanha : `${E.mes}-01`) : hoje());
+  }
   if (acao === "editar") formulario(E.lancamentos.find((l) => l.id === id));
   if (acao === "periodo") { E.mes = somarMesAno(E.mes, +el.dataset.n * (rota() === "ano" ? 12 : 1)); E.dia = null; desenhar(); app.querySelector(`[data-acao=periodo][data-n="${el.dataset.n}"]`)?.focus(); }
   if (acao === "hoje") { E.mes = hoje().slice(0, 7); E.dia = null; desenhar(); }
@@ -879,13 +978,9 @@ app.addEventListener("change", async (ev) => {
   const { muda, id } = ev.target.dataset;
   if (!muda) return;
   const texto = ev.target.value.trim(), item = E.categorias.find((c) => c.id === id);
-  let campos = { nome: texto };
-  if (muda === "limite") {
-    campos = { limite_mensal: texto ? lerValor(texto) : null };
-    if (texto && !campos.limite_mensal) { ev.target.value = editavel(item.limite_mensal); return avisar("Digite um valor maior que zero, ou deixe vazio."); }
-  } else if (!texto) { ev.target.value = item.nome; return; }
-  const deu = await executar(null, async () => { Object.assign(item, await ok(sb.from("categorias").update(campos).eq("id", id).select().single())); });
-  ev.target.value = muda === "limite" ? editavel(item.limite_mensal) : item.nome;
+  if (!texto) { ev.target.value = item.nome; return; }
+  const deu = await executar(null, async () => { Object.assign(item, await ok(sb.from("categorias").update({ nome: texto }).eq("id", id).select().single())); });
+  ev.target.value = item.nome;
   if (deu) avisar("Salvo.");
 });
 app.addEventListener("submit", (ev) => {

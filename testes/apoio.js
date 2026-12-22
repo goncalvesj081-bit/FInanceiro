@@ -21,7 +21,7 @@ export async function abrir({ planilha = {}, hoje = "2026-12-22T15:00:00-03:00",
   const url = `http://localhost:${servidor.address().port}/`;
   const navegador = await chromium.launch();
   const contexto = await navegador.newContext({ viewport: { width: 390, height: 844 }, locale: "pt-BR", timezoneId: "America/Sao_Paulo", reducedMotion: "reduce" });
-  const banco = { categorias: [], contas: [], lancamentos: [], transferencias: [], rendimentos: [] };
+  const banco = { categorias: [], contas: [], lancamentos: [], transferencias: [], rendimentos: [], orcamentos: [] };
   const PADRAO = { contas: { tipo: "conta", saldo_inicial: 0, limite: null, dia_fechamento: null, dia_vencimento: null, acompanhar_desde: null, faturas_iniciais: {} }, categorias: { limite_mensal: null } };
   const user = { id: "u1", email: "teste@exemplo.com", aud: "authenticated", role: "authenticated" };
 
@@ -43,13 +43,14 @@ export async function abrir({ planilha = {}, hoje = "2026-12-22T15:00:00-03:00",
       return true;
     });
     if (m === "GET") {
-      const ls = banco[t].filter(bate).sort((a, b) => (b.data ?? "").localeCompare(a.data ?? "")), i = +(P.get("offset") ?? 0);
+      const ls = banco[t].filter(bate).sort((a, b) => (b.data ?? b.mes ?? "").localeCompare(a.data ?? a.mes ?? "")), i = +(P.get("offset") ?? 0);
       return json(200, ls.slice(i, i + +(P.get("limit") ?? 1e9)));
     }
     if (m === "POST") {
       const conflito = P.get("on_conflict")?.split(",").filter((k) => k !== "user_id"), novos = [];
       for (const l of [q.postDataJSON()].flat()) {
-        if (conflito && banco[t].some((x) => conflito.every((k) => x[k] === l[k]))) continue;
+        const igual = conflito && banco[t].find((x) => conflito.every((k) => x[k] === l[k]));
+        if (igual) { if ((q.headers().prefer ?? "").includes("merge-duplicates")) Object.assign(igual, l); continue; }
         if (l.nome && banco[t].some((x) => x.tipo === (l.tipo ?? x.tipo) && x.nome.trim().toLowerCase() === l.nome.trim().toLowerCase())) return json(409, { code: "23505", message: "duplicate key" });
         const n = { id: crypto.randomUUID(), ...PADRAO[t], ...l };
         banco[t].push(n); novos.push(n);
@@ -68,6 +69,7 @@ export async function abrir({ planilha = {}, hoje = "2026-12-22T15:00:00-03:00",
   });
 
   const p = await contexto.newPage(), erros = [];
+  p.setDefaultTimeout(5000);
   await p.clock.setFixedTime(new Date(hoje));
   p.on("pageerror", (e) => erros.push(e.message));
   p.on("dialog", (d) => { erros.push("código da planilha executado"); d.dismiss(); });

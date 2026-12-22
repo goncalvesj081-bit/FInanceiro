@@ -51,8 +51,9 @@ ok("total do ano confere com a planilha", await (async () => {
 
 await ir("ajustes");
 const ali = banco.categorias.find((c) => c.nome === "Alimentação");
-await p.fill(`[data-muda=limite][data-id="${ali.id}"]`, "1.500"); await p.keyboard.press("Tab"); await p.waitForTimeout(100);
-ok("limite por categoria", ali.limite_mensal === 1500);
+await p.fill(`[data-muda=categoria][data-id="${ali.id}"]`, "Comida"); await p.keyboard.press("Tab"); await p.waitForTimeout(100);
+ok("renomeia a categoria", ali.nome === "Comida");
+banco.orcamentos.push({ id: "o1", mes: "2026-12-01", categoria_id: ali.id, valor: 1500 }, { id: "o2", mes: "2026-12-01", categoria_id: null, valor: 3000 });
 
 await ir("lancamentos");
 await p.fill("#f-busca", "tenis"); ok("busca ignora acento", (await p.locator(".item").count()) === 1);
@@ -69,7 +70,7 @@ const copia = await baixar("backup"), antes = banco.lancamentos.length, total = 
 const restaurar = async () => { await ir("ajustes"); await p.setInputFiles("#arquivo-backup", { name: "b.json", mimeType: "application/json", buffer: Buffer.from(copia) }); await p.click("[data-r=sim]"); await p.waitForTimeout(400); };
 await restaurar(); ok("restaurar sem perda não duplica", banco.lancamentos.length === antes);
 banco.lancamentos.splice(0, 40); await restaurar(); await restaurar(); ok("restaura o que faltava, uma vez só", banco.lancamentos.length === antes && total() === soma);
-for (const k in banco) banco[k] = []; await restaurar(); ok("restaura tudo num banco vazio", banco.lancamentos.length === antes && total() === soma && banco.lancamentos.every((l) => !l.categoria_id || banco.categorias.some((c) => c.id === l.categoria_id)) && banco.categorias.find((c) => c.nome === "Alimentação").limite_mensal === 1500);
+for (const k in banco) banco[k] = []; await restaurar(); ok("restaura tudo num banco vazio", banco.lancamentos.length === antes && total() === soma && banco.lancamentos.every((l) => !l.categoria_id || banco.categorias.some((c) => c.id === l.categoria_id)) && banco.orcamentos.length === 2 && banco.orcamentos.some((o) => o.categoria_id === banco.categorias.find((c) => c.nome === "Comida").id && o.valor === 1500));
 await p.setInputFiles("#arquivo-backup", { name: "x.json", mimeType: "application/json", buffer: Buffer.from("{}") }); await p.waitForTimeout(150);
 ok("arquivo errado é recusado", (await t.aviso()).includes("não é um backup"));
 

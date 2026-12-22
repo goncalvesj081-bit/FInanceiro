@@ -37,9 +37,16 @@ select pg_temp.tentar(t, c, e) from (values
   ('transferencia para a mesma conta', $$insert into transferencias(data,valor,de_conta_id,para_conta_id) values('2026-02-05',10,'00000000-0000-0000-0000-0000000000d1','00000000-0000-0000-0000-0000000000d1')$$, false),
   ('rendimento', $$insert into rendimentos(conta_id,data,valor) values('00000000-0000-0000-0000-0000000000d1','2026-02-05',1.5)$$, true),
   ('rendimento zero', $$insert into rendimentos(conta_id,data,valor) values('00000000-0000-0000-0000-0000000000d1','2026-02-05',0)$$, false),
+  ('orcamento total', $$insert into orcamentos(mes,valor) values('2026-02-01',100)$$, true),
+  ('orcamento total repetido', $$insert into orcamentos(mes,valor) values('2026-02-01',200)$$, false),
+  ('orcamento regravado', $$insert into orcamentos(mes,valor,categoria_id) values('2026-02-01',300,null),('2026-02-01',50,'00000000-0000-0000-0000-0000000000c1') on conflict (user_id,mes,categoria_id) do update set valor=excluded.valor$$, true),
+  ('orcamento atualizou', $$do $x$ begin assert (select sum(valor)=350 and count(*)=2 from orcamentos); end $x$ $$, true),
+  ('orcamento fora do dia 1', $$insert into orcamentos(mes,valor) values('2026-02-02',1)$$, false),
+  ('orcamento negativo', $$insert into orcamentos(mes,valor) values('2026-03-01',-1)$$, false),
   ('excluir conta com transferencia', $$delete from contas where nome='Corrente'$$, false),
   ('excluir categoria em uso', $$delete from categorias$$, true),
   ('lancamento sobrevive', $$do $x$ begin assert (select count(*)=1 from lancamentos where conta_id is not null and categoria_id is null); end $x$ $$, true),
+  ('orcamento da categoria some com ela', $$do $x$ begin assert (select count(*)=1 from orcamentos); end $x$ $$, true),
   ('truncate', $$truncate transferencias$$, false)
 ) x (t, c, e);
 select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000000b","role":"authenticated"}', true);
@@ -48,6 +55,8 @@ select pg_temp.tentar(t, c, e) from (values
   ('B transfere para conta de A', $$insert into transferencias(data,valor,para_conta_id) values('2026-02-05',10,'00000000-0000-0000-0000-0000000000d2')$$, false),
   ('B nao ve rendimentos de A', $$do $x$ begin assert (select count(*) from rendimentos)=0; end $x$ $$, true),
   ('B lanca rendimento em conta de A', $$insert into rendimentos(conta_id,data,valor) values('00000000-0000-0000-0000-0000000000d1','2026-02-05',1)$$, false),
+  ('B nao ve orcamento de A', $$do $x$ begin assert (select count(*) from orcamentos)=0; end $x$ $$, true),
+  ('B planeja como A', $$insert into orcamentos(user_id,mes,valor) values('00000000-0000-0000-0000-00000000000a','2026-05-01',1)$$, false),
   ('B grava como A', $$insert into transferencias(user_id,data,valor,para_conta_id) values('00000000-0000-0000-0000-00000000000a','2026-02-05',10,'00000000-0000-0000-0000-0000000000d2')$$, false)
 ) x (t, c, e);
 reset role;

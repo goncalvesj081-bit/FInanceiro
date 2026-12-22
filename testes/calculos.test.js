@@ -53,6 +53,25 @@ test("rendimentos entram no saldo e no extrato, por período", () => {
   equal(c.saldoConta(k, [], ts, "2026-12-15", rs), 1010);
   deepEqual(c.extratoCaixinha(k, ts, rs).map((x) => [x.especie, x.saldo, x.desde, x.porcentagem && +x.porcentagem.toFixed(2)]), [["rendeu", 1005, "2026-12-10", -0.5], ["rendeu", 1010, "2026-12-01", 1], ["guardou", 1000, undefined, undefined]]);
 });
+test("orçamento: a linha mais recente vale, e zero encerra", () => {
+  const os = [{ mes: "2026-10-01", categoria_id: null, valor: 100 }, { mes: "2026-12-01", categoria_id: null, valor: 0 }, { mes: "2026-10-01", categoria_id: "a", valor: 40 }];
+  deepEqual(["2026-09", "2026-10", "2026-11", "2026-12"].map((m) => c.planejado(os, m)), [null, 100, 100, null]);
+  equal(c.planejado(os, "2027-05", "a"), 40);
+});
+test("orçamento: gravar só um mês preserva os outros; em diante iguala os seguintes", () => {
+  const os = [{ mes: "2026-10-01", categoria_id: null, valor: 100 }];
+  deepEqual(c.gravarOrcamento(os, "2026-12", new Map([[null, 150], ["a", null]]), true), [{ mes: "2026-12-01", categoria_id: null, valor: 150 }, { mes: "2027-01-01", categoria_id: null, valor: 100 }]);
+  const exc = [...os, { mes: "2026-12-01", categoria_id: null, valor: 150 }, { mes: "2027-01-01", categoria_id: null, valor: 100 }];
+  deepEqual(c.gravarOrcamento(exc, "2026-12", new Map([[null, 200]]), true), [{ mes: "2026-12-01", categoria_id: null, valor: 200 }]);
+  deepEqual(c.gravarOrcamento(exc, "2026-12", new Map([[null, 150]]), false), [{ mes: "2027-01-01", categoria_id: null, valor: 150 }]);
+  deepEqual(c.gravarOrcamento(os, "2026-11", new Map([[null, 100]]), false), []);
+});
+test("restaurar não duplica o orçamento do mesmo mês e categoria", () => {
+  const base = { contas: [], lancamentos: [], transferencias: [] }, cat = { id: "c1", tipo: "despesa", nome: "Lazer" };
+  const copia = { formato: "financeiro", versao: 1, ...base, categorias: [cat], orcamentos: [{ id: "o1", mes: "2026-12-01", categoria_id: "c1", valor: 5 }, { id: "o2", mes: "2026-12-01", categoria_id: null, valor: 9 }] };
+  const atual = { ...base, categorias: [{ ...cat, id: "z" }], orcamentos: [{ id: "q", mes: "2026-12-01", categoria_id: "z", valor: 7 }] };
+  deepEqual(c.planejarRestauracao(copia, atual, (x) => `novo-${x}`).inserir.orcamentos, [{ id: "novo-o2", mes: "2026-12-01", categoria_id: null, valor: 9 }]);
+});
 test("em que fatura a compra entra", () => {
   const casos = [
     [25, 5, "2026-12-24", "2027-01"], [25, 5, "2026-12-25", "2027-02"], [25, 5, "2026-12-26", "2027-02"],
@@ -136,7 +155,7 @@ test("restaurar backup: não duplica, liga por nome e serve em outra conta", () 
   deepEqual(p.inserir.lancamentos[0], { id: "novo-l1", valor: 1, categoria_id: "z", conta_id: "novo-a1" });
   equal(p.inserir.transferencias[0].de_conta_id, "novo-a1");
   const depois = { categorias: vazio.categorias, contas: p.inserir.contas, lancamentos: p.inserir.lancamentos, transferencias: p.inserir.transferencias };
-  const nada = (atual) => deepEqual(Object.values(c.planejarRestauracao(copia, atual, id).inserir).map((x) => x.length), [0, 0, 0, 0, 0]);
+  const nada = (atual) => deepEqual(Object.values(c.planejarRestauracao(copia, atual, id).inserir).map((x) => x.length), [0, 0, 0, 0, 0, 0]);
   nada(depois); nada(copia);
   const comRend = { ...copia, rendimentos: [{ id: "r1", conta_id: "a1", valor: 3 }] };
   deepEqual(c.planejarRestauracao(comRend, { ...vazio, rendimentos: [] }, id).inserir.rendimentos, [{ id: "novo-r1", conta_id: "novo-a1", valor: 3 }]);

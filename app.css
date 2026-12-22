@@ -108,9 +108,15 @@ input::placeholder { color: var(--tinta-2); opacity: .8; }
 .categorias a:hover { background: var(--marca-suave); }
 .linha { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
 .linha > :first-child { min-width: 0; overflow-wrap: anywhere; }
-.trilho { height: 8px; margin: 6px 0 4px; border-radius: 4px; background: var(--trilho); overflow: hidden; }
+.trilho { display: flex; height: 8px; margin: 6px 0 4px; border-radius: 4px; background: var(--trilho); overflow: hidden; }
 .trilho i { display: block; height: 100%; border-radius: 0 4px 4px 0; background: var(--marca); }
 .trilho.passou i { background: var(--alerta); }
+.trilho .previsto { opacity: .45; }
+.resumo-orcamento { margin-bottom: 16px; } .vazio + .resumo-orcamento { margin-top: 16px; }
+.saldo > .trilho { max-width: 620px; margin: 18px 0 14px; } .saldo .nota { margin-top: 14px; max-width: 38em; }
+a.botao { display: inline-grid; place-items: center; color: inherit; text-decoration: none; }
+.sub { margin: 18px 0 6px; font-size: .9375rem; }
+.planos { display: grid; gap: 8px; } .planos label { display: grid; grid-template-columns: minmax(0, 1fr) 9em; gap: 12px; align-items: center; } .planos span { overflow-wrap: anywhere; }
 
 /* Lançamentos */
 .filtros { display: grid; gap: 10px; grid-template-columns: 1fr 1fr; margin-bottom: 16px; }
@@ -145,7 +151,7 @@ thead th { border: 0; color: var(--tinta-2); font-size: .875rem; } tfoot th, tfo
 td a, th a { color: inherit; text-underline-offset: 3px; }
 
 /* Ajustes */
-.ajuste { display: grid; grid-template-columns: minmax(0, 1fr) 7.5em 44px; gap: 8px; align-items: center; }
+.ajuste { display: grid; grid-template-columns: minmax(0, 1fr) 44px; gap: 8px; align-items: center; }
 .ajuste + .ajuste { margin-top: 8px; }
 .adicionar { display: flex; gap: 8px; margin-top: 14px; } .adicionar .botao { flex: none; }
 .pilha { display: grid; gap: 12px; } .acoes { display: flex; flex-wrap: wrap; gap: 10px; }
