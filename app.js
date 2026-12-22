@@ -1,8 +1,8 @@
 import { isoLocal, iso, diasNoMes, somarMeses, somarMesAno, soma, lerValor, dividir, converterPlanilha } from "./calculos.js";
 
 // Chave pública: quem protege os dados são as regras por usuário no banco (RLS).
-const SUPABASE_URL = "https://vcvawhislipfarknoadw.supabase.co";
-const SUPABASE_CHAVE = "sb_publishable_WnHJ7U1asQIbZv402McWOg_eJLJ21bL";
+const SUPABASE_URL = "https://vsbwjxleruixyfsrbjmq.supabase.co";
+const SUPABASE_CHAVE = "sb_publishable_LH0TztXOyybDhaf05q5b4w_aSSSj3Lw";
 const PLANILHA_URL = "https://script.google.com/macros/s/AKfycby4ryqxYQ5Xy1x1CTipOrxk1CSBD1SU7VaZhIfbJmqNYl7a_e9fA79eci-1UfjZroLJ/exec";
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_CHAVE);
 
