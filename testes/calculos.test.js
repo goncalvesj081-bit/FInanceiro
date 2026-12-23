@@ -72,6 +72,26 @@ test("restaurar não duplica o orçamento do mesmo mês e categoria", () => {
   const atual = { ...base, categorias: [{ ...cat, id: "z" }], orcamentos: [{ id: "q", mes: "2026-12-01", categoria_id: "z", valor: 7 }] };
   deepEqual(c.planejarRestauracao(copia, atual, (x) => `novo-${x}`).inserir.orcamentos, [{ id: "novo-o2", mes: "2026-12-01", categoria_id: null, valor: 9 }]);
 });
+test("projeção: cartão sai no vencimento, sem contar a compra duas vezes", () => {
+  const contas = [{ id: "a", tipo: "conta", saldo_inicial: 1000, acompanhar_desde: "2026-12-01" }, { id: "s", tipo: "conta", acompanhar_desde: null }, { id: "p", tipo: "caixinha", saldo_inicial: 50, acompanhar_desde: "2026-12-01" },
+    { id: "k", tipo: "cartao", saldo_inicial: 0, dia_fechamento: 19, dia_vencimento: 25, acompanhar_desde: "2026-11-19", faturas_iniciais: { "2026-12": 300, "2027-01": 200 } }];
+  const L = (tipo, data, valor, conta_id = "a", x = {}) => ({ tipo, data, valor, conta_id, ...x });
+  const lancamentos = [L("despesa", "2026-12-20", 100), L("receita", "2027-01-05", 2000), L("despesa", "2026-12-28", 900, null), L("despesa", "2026-12-30", 80, "k", { fatura_mes: "2027-01-01" }), L("despesa", "2026-12-29", 7, "s")];
+  const transferencias = [{ data: "2026-12-22", valor: 100, de_conta_id: "a", para_conta_id: "k", fatura_mes: "2026-12-01" }, { data: "2027-01-10", valor: 40, de_conta_id: "a", para_conta_id: "p" }];
+  const p = c.projetar({ contas, lancamentos, transferencias }, "2026-12-22", 2), [d, j] = p.meses;
+  equal(p.inicial, 800);
+  deepEqual(p.eventos.map((e) => [e.data, e.efeito, e.saldo, e.certo]), [["2026-12-25", -200, 600, true], ["2026-12-28", -900, -300, false], ["2027-01-05", 2000, 1700, false], ["2027-01-10", -40, 1660, true], ["2027-01-25", -280, 1380, false]]);
+  deepEqual([d.entra, d.sai, d.final, d.menor], [0, 1100, -300, { data: "2026-12-28", saldo: -300 }]);
+  deepEqual([j.entra, j.sai, j.final, j.menor.saldo, p.fora.length], [2000, 320, 1380, -300, 1]);
+});
+test("projeção: fatura vencida sai hoje, pagamento agendado não desconta em dobro, e sem saldo não há projeção", () => {
+  const k = { id: "k", tipo: "cartao", saldo_inicial: 0, dia_fechamento: 19, dia_vencimento: 25, acompanhar_desde: "2026-11-19", faturas_iniciais: { "2026-12": 300 } }, a = { id: "a", tipo: "conta", saldo_inicial: 500, acompanhar_desde: "2026-12-01" };
+  const base = { contas: [a, k], lancamentos: [], transferencias: [] };
+  deepEqual(c.projetar(base, "2026-12-28", 1).meses[0].menor, { data: "2026-12-28", saldo: 200 });
+  const agendado = { ...base, transferencias: [{ data: "2026-12-24", valor: 300, de_conta_id: "a", para_conta_id: "k", fatura_mes: "2026-12-01" }] };
+  deepEqual(c.projetar(agendado, "2026-12-22", 1).eventos.map((e) => [e.data, e.efeito]), [["2026-12-24", -300]]);
+  equal(c.projetar({ ...base, contas: [k] }, "2026-12-22"), null);
+});
 test("em que fatura a compra entra", () => {
   const casos = [
     [25, 5, "2026-12-24", "2027-01"], [25, 5, "2026-12-25", "2027-02"], [25, 5, "2026-12-26", "2027-02"],

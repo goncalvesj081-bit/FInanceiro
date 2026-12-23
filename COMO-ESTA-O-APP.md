@@ -26,6 +26,13 @@ Situação em 22/12/2026.
 - Sugere valores pela média dos últimos 3 meses com gastos.
 - Parcelas de compras anteriores ao app não entram no orçamento. A tela avisa quando existem.
 
+### Projeção de saldo
+- Quanto deve ter na conta no fim deste mês e dos próximos 5, partindo do saldo de hoje.
+- Considera receitas e despesas lançadas com data futura, faturas no vencimento, transferências e caixinhas.
+- Mostra de onde veio cada valor, o que já está definido e o que é estimado.
+- Avisa em que dia pode faltar dinheiro.
+- Mostra também como ficaria gastando o que resta do orçamento.
+
 ### Lançamentos
 - Lista do mês separada por dia, com busca e filtros por tipo e categoria.
 - Lançar, editar e excluir despesas, receitas e estornos.
@@ -82,7 +89,7 @@ A lista de arquivos e as instruções para mexer no código estão no [README](R
 
 ## O que já foi testado
 
-- Cadastro de lançamentos, parcelas, edição, exclusão, busca, orçamento, importação, CSV, backup, cartões, faturas e pagamentos, com uma imitação do Supabase e da planilha.
+- Cadastro de lançamentos, parcelas, edição, exclusão, busca, orçamento, projeção, importação, CSV, backup, cartões, faturas e pagamentos, com uma imitação do Supabase e da planilha.
 - Telas no celular e no computador, nos temas claro e escuro.
 - Proteção entre usuários, no banco de verdade.
 
@@ -98,7 +105,7 @@ A lista de arquivos e as instruções para mexer no código estão no [README](R
 
 - Uso sem internet
 - Gravação na planilha do Google junto com o Supabase
-- Projeção de saldo e metas
+- Metas, relatórios e alertas inteligentes
 - Juros, multa ou crédito passados automaticamente de uma fatura para outra
 - Repetição sem data para acabar
 - Editar várias parcelas de uma vez

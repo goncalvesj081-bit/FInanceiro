@@ -2,8 +2,8 @@ import {
   isoLocal, iso, diasNoMes, somarMeses, somarMesAno, soma, lerValor, dividir, converterPlanilha, mesmoNome,
   resumo, porDia as gastoPorDia, comparar, saldoConta, extratoCaixinha, datasDaFatura, faturaDe, inicioDoCiclo, marcarFaturas,
   fatura, faturasDoCartao, limiteDisponivel, limiteUsado, faturasAjustaveis, ajustarComBanco, planejarRestauracao,
-  planejado, orcamentoDoMes, gravarOrcamento, mediaPorCategoria,
-} from "./calculos.js?v=7";
+  planejado, orcamentoDoMes, gravarOrcamento, mediaPorCategoria, projetar,
+} from "./calculos.js?v=8";
 
 // Chave pública: quem protege os dados são as regras por usuário no banco (RLS).
 const SUPABASE_URL = "https://vsbwjxleruixyfsrbjmq.supabase.co";
@@ -47,6 +47,7 @@ const cartoes = () => E.contas.filter((c) => c.tipo === "cartao");
 const correntes = () => E.contas.filter((c) => c.tipo === "conta");
 const caixinhas = () => E.contas.filter((c) => c.tipo === "caixinha");
 const saldoDe = (c, ate = hoje()) => saldoConta(c, E.lancamentos, E.transferencias, ate, E.rendimentos);
+const fimDoMes = (am) => `${am}-${diasNoMes(...am.split("-").map(Number))}`;
 const orcamentoDe = (am) => orcamentoDoMes(E.orcamentos, E.categorias, E.lancamentos, am, hoje());
 const dataCurta = (d) => `${d.slice(8)}/${d.slice(5, 7)}${d.slice(0, 4) === hoje().slice(0, 4) ? "" : `/${d.slice(0, 4)}`}`;
 const faturasDe = (c) => faturasDoCartao(c, E.lancamentos, E.transferencias, hoje());
@@ -56,7 +57,7 @@ function rota() {
   const [r, id] = partes();
   if (r === "fatura") return conta(id)?.tipo === "cartao" ? r : "contas";
   if (r === "caixinha") return conta(id)?.tipo === "caixinha" && conta(id).acompanhar_desde ? r : "contas";
-  return ["mes", "orcamento", "lancamentos", "contas", "ano", "ajustes"].includes(r) ? r : "mes";
+  return ["mes", "orcamento", "projecao", "lancamentos", "contas", "ano", "ajustes"].includes(r) ? r : "mes";
 }
 
 const TRACOS = {
@@ -183,13 +184,13 @@ const PAGINAS = { mes: "Mês", lancamentos: "Lançamentos", contas: "Contas", an
 function desenhar() {
   if (!E.usuario) return;
   const r = rota();
-  const ativa = ["fatura", "caixinha"].includes(r) ? "contas" : r === "orcamento" ? "mes" : r;
+  const ativa = ["fatura", "caixinha", "projecao"].includes(r) ? "contas" : r === "orcamento" ? "mes" : r;
   const link = (p) => `<a href="#${p}" class="ir-${p}" ${p === ativa ? 'aria-current="page"' : ""}>${svg(p)}${PAGINAS[p]}</a>`;
   app.innerHTML = `
     <nav class="menu" aria-label="Principal">${link("mes")}${link("lancamentos")}
       <button class="novo" data-acao="novo" aria-label="Novo lançamento">${svg("mais")}<span>Lançar</span></button>
       ${link("contas")}${link("ano")}${link("ajustes")}</nav>
-    <main class="quadro">${{ mes: telaMes, orcamento: telaOrcamento, lancamentos: telaLancamentos, contas: telaContas, fatura: telaFatura, caixinha: telaCaixinha, ano: telaAno, ajustes: telaAjustes }[r]()}</main>`;
+    <main class="quadro">${{ mes: telaMes, orcamento: telaOrcamento, projecao: telaProjecao, lancamentos: telaLancamentos, contas: telaContas, fatura: telaFatura, caixinha: telaCaixinha, ano: telaAno, ajustes: telaAjustes }[r]()}</main>`;
   if (r === "lancamentos") ligarFiltros();
 }
 const ATALHO_AJUSTES = `<a class="icone atalho-ajustes" href="#ajustes" aria-label="Ajustes">${svg("ajustes")}</a>`;
@@ -212,7 +213,7 @@ function telaMes() {
   const ls = doMes(E.mes), gastos = despesas(ls), { entrou, saiu, saldo } = resumo(E.lancamentos, E.mes);
   if (!ls.length) {
     return `${topoPeriodo()}${avisosFatura()}<div class="vazio"><p>Nenhum lançamento em ${nomeMes(E.mes).toLowerCase()}. ${E.lancamentos.length ? "" : "Comece lançando seu salário e os gastos de hoje, ou traga o histórico da planilha em Ajustes."}</p>
-      <button class="botao" data-acao="novo">Lançar agora</button></div>${blocoOrcamento()}`;
+      <button class="botao" data-acao="novo">Lançar agora</button></div>${blocoOrcamento()}${E.mes === hoje().slice(0, 7) ? blocoProjecao() : ""}`;
   }
   const maior = Math.max(entrou, saiu);
   const [a, m] = E.mes.split("-").map(Number), total = diasNoMes(a, m);
@@ -235,7 +236,7 @@ function telaMes() {
     <section class="saldo"><p>${atual ? "Sobra do mês" : "Resultado do mês"}</p>
       <p class="valor ${saldo < 0 ? "alerta" : ""}">${R(saldo)}</p><p class="frase">${frase}</p>
       <dl class="fluxo">${fluxo("Entrou", entrou, "receita")}${fluxo("Saiu", saiu, "despesa")}</dl></section>
-    ${blocoOrcamento()}
+    ${blocoOrcamento()}${atual ? blocoProjecao() : ""}
     <div class="grade duas">${blocoDias(gastos, total, atual ? diaHoje : null)}${blocoCategorias(gastos, saiu)}</div>`;
 }
 // Faturas fechadas sem pagamento, ou abertas que vencem em até 7 dias.
@@ -420,6 +421,7 @@ function telaContas() {
     ${comSaldo.length || potes.length ? `<section class="saldo"><p>Na conta</p><p class="valor ${total < 0 ? "alerta" : ""}">${R(total)}</p>
       ${potes.length ? `<dl class="separado"><div><dt>Em caixinhas</dt><dd class="num" id="guardado">${R(guardado)}</dd></div><div><dt>Tudo junto</dt><dd class="num">${R(total + guardado)}</dd></div></dl>` : ""}
       ${comSaldo.length < contas.length ? '<p class="frase">Só entram as contas com saldo informado.</p>' : ""}</section>` : ""}
+    ${blocoProjecao()}
     <div class="grade duas"><div class="grade">
       <section class="folha"><header><h2>Contas</h2><button class="link" data-acao="nova-conta" data-tipo="conta">Nova conta</button></header>
         ${contas.length ? lista(contas) : '<p class="fraco">Cadastre a conta onde seu dinheiro fica e informe o saldo de hoje.</p>'}</section>
@@ -430,6 +432,55 @@ function telaContas() {
         ${ts.length ? `<ul class="lista">${ts.map(itemTransferencia).join("")}</ul>` : '<p class="fraco">Mover dinheiro entre contas ou pagar uma fatura não conta como despesa.</p>'}</section>
     </div><div class="grade">${cartoes().map(cartao).join("")}
       <section class="folha"><header><h2>${cartoes().length ? "Outro cartão" : "Cartões"}</h2><button class="link" data-acao="nova-conta" data-tipo="cartao">Novo cartão</button></header><p class="fraco">Se o cartão já aparece em Contas, toque nele e mude o tipo para cartão.</p></section></div></div>`;
+}
+function blocoProjecao() {
+  const p = projetar(E, hoje());
+  if (!p) return "";
+  const { mes, final, menor } = p.meses[0];
+  return `<section class="folha resumo-orcamento resumo-projecao"><header><h2>Projeção</h2><a class="link" href="#projecao">Ver detalhes</a></header>
+    <div class="linha"><span>Previsto na conta em ${dataCurta(fimDoMes(mes))}</span><span class="num ${final < 0 ? "alerta" : ""}">${R(final)}</span></div>
+    ${menor.saldo < 0 ? `<p class="alerta">Pode faltar dinheiro em ${dataCurta(menor.data)}.</p>` : '<span class="fraco">Estimativa com o que já está registrado.</span>'}</section>`;
+}
+function telaProjecao() {
+  const topo = '<header class="topo"><h1>Projeção</h1><a class="link" href="#contas">Contas</a></header>', p = projetar(E, hoje());
+  if (!p) return `${topo}<div class="vazio"><p>Para projetar, o app precisa saber quanto você tem hoje. Em Contas, toque na sua conta e informe o saldo.</p><a class="botao" href="#contas">Ir para Contas</a></div>`;
+  const i = Math.max(p.meses.findIndex((m) => m.mes === partes()[1]), 0), m = p.meses[i], dia = dataCurta(fimDoMes(m.mes)), curto = (am) => MESES[+am.slice(5) - 1];
+  const ate = p.meses.slice(0, i + 1).flatMap((x) => x.eventos), somar = (bom) => Math.round(ate.filter(bom).reduce((t, e) => t + e.efeito * 100, 0)) / 100;
+  // O que sobra do orçamento de cada mês é gasto que ainda não foi lançado.
+  const planos = p.meses.slice(0, i + 1).map((x) => orcamentoDe(x.mes)).filter((o) => o.plano);
+  const aGastar = Math.round(planos.reduce((t, o) => t + Math.max(o.livre, 0) * 100, 0)) / 100;
+  const frases = [];
+  if (m.menor.saldo < 0) frases.push(`<span class="alerta">Pode faltar dinheiro: em ${dataCurta(m.menor.data)} o saldo chega a ${R(m.menor.saldo)}.</span>`);
+  else if (ate.length && m.menor.saldo < m.final) frases.push(`O ponto mais baixo é ${R(m.menor.saldo)}, em ${dataCurta(m.menor.data)}.`);
+  if (aGastar > 0) frases.push(`Se você gastar também o que resta do orçamento, fica em <strong>${R(m.final - aGastar)}</strong>.`);
+  const conta1 = (rot, v) => (v ? `<div class="linha"><span>${rot}</span><span class="num">${comSinal(v)}</span></div>` : "");
+  const semMes = cartoes().filter((c) => c.saldo_inicial < 0), semConta = ate.filter((e) => e.semConta).length, semSaldo = correntes().filter((c) => !c.acompanhar_desde).length;
+  const fora = p.fora.filter((l) => l.data <= fimDoMes(m.mes)).length;
+  const notas = [
+    ...(ate.some((e) => e.especie === "receita") ? [] : ["Nenhuma receita prevista até lá. Lance seu salário com a data em que ele cai, usando Repetir todo mês."]),
+    ...(ate.some((e) => e.fatura && !e.certo) ? ["Faturas que ainda não fecharam vão crescer com novas compras."] : []),
+    ...semMes.map((c) => `${R(-c.saldo_inicial)} do cartão ${esc(c.nome)} não entram, porque estão sem mês definido.`),
+    ...(semSaldo ? [`${semSaldo === 1 ? "1 conta está" : `${semSaldo} contas estão`} sem saldo informado e não ${semSaldo === 1 ? "entra" : "entram"}.`] : []),
+    ...(fora ? [`${fora === 1 ? "1 lançamento futuro ficou" : `${fora} lançamentos futuros ficaram`} de fora, por usar uma conta sem saldo ou um cartão que ainda não era acompanhado na data.`] : []),
+    ...(semConta ? [`${semConta === 1 ? "1 lançamento previsto está" : `${semConta} lançamentos previstos estão`} sem conta. Informe a conta para o saldo mudar quando o dia chegar.`] : []),
+    "O dinheiro das caixinhas não entra.",
+  ];
+  const evento = (e) => {
+    const nome = e.cartao ? `Fatura ${e.cartao.nome}` : e.especie === "fatura" ? `Pagamento da fatura ${nomeConta(e.item.para_conta_id)}` : e.especie === "transferencia" ? (e.efeito < 0 ? `Guardar em ${nomeConta(e.item.para_conta_id)}` : `Resgate de ${nomeConta(e.item.de_conta_id) || "outra conta"}`) : e.item.descricao || nomeCategoria(e.item.categoria_id);
+    const dentro = `<span><b>${esc(nome)}</b><span class="fraco">${e.fatura?.situacao === "vencida" ? `<span class="alerta">Venceu em ${dataCurta(e.fatura.vencimento)}</span>` : dataCurta(e.data)}, ${e.certo ? "valor definido" : "estimado"}, fica ${R(e.saldo)}</span></span><span class="num ${e.efeito > 0 ? "bom" : ""}">${comSinal(e.efeito)}</span>`;
+    return `<li>${e.cartao ? `<a class="item" href="#fatura/${e.cartao.id}/${e.fatura.mes}">${dentro}</a>` : ["receita", "despesa"].includes(e.especie) ? `<button class="item" data-acao="editar" data-id="${e.item.id}">${dentro}</button>` : `<div class="item">${dentro}</div>`}</li>`;
+  };
+  return `${topo}<section class="saldo"><p>Previsto na conta em ${dia}</p><p class="valor ${m.final < 0 ? "alerta" : ""}">${R(m.final)}</p>
+      <p class="frase">${frases.join(" ")} É uma estimativa, não um saldo garantido.</p></section>
+    <div class="grade duas"><div class="grade">
+      <section class="folha"><header><h2>Próximos meses</h2><span class="fraco">Saldo no fim do mês</span></header><ul class="lista meses-projecao">${p.meses.map((x) => `<li><a class="item" href="#projecao/${x.mes}" ${x === m ? 'aria-current="true"' : ""}><span><b>${curto(x.mes)} ${x.mes.slice(0, 4)}</b><span class="fraco">Entra ${R(x.entra)}, sai ${R(x.sai)}</span></span><span class="num ${x.final < 0 ? "alerta" : ""}">${R(x.final)}</span></a></li>`).join("")}</ul></section>
+      <section class="folha contas-projecao"><header><h2>De onde vem o valor de ${dia}</h2></header>
+        <div class="linha"><span>Na conta hoje</span><span class="num">${R(p.inicial)}</span></div>
+        ${conta1("Receitas previstas", somar((e) => e.especie === "receita"))}${conta1("Despesas previstas", somar((e) => e.especie === "despesa"))}${conta1("Faturas com valor definido", somar((e) => e.especie === "fatura" && e.certo))}${conta1("Faturas ainda abertas", somar((e) => e.especie === "fatura" && !e.certo))}${conta1("Caixinhas e transferências", somar((e) => e.especie === "transferencia"))}
+        <div class="linha total"><span>Previsto</span><span class="num" id="proj-total">${R(m.final)}</span></div>
+        <ul class="notas fraco">${notas.map((n) => `<li>${n}</li>`).join("")}</ul></section></div>
+      <section class="folha"><header><h2>${i ? `Previsto em ${curto(m.mes).toLowerCase()}` : `De hoje a ${dia}`}</h2><button class="link" data-acao="prever-mes" data-mes="${m.mes}">Prever</button></header>
+        ${m.eventos.length ? `<ul class="lista">${m.eventos.map(evento).join("")}</ul>` : '<p class="fraco">Nada previsto. Lance salário, contas e parcelas com a data em que vão acontecer.</p>'}</section></div>`;
 }
 const comSinal = (v) => `${v < 0 ? "−" : "+"} ${R(Math.abs(v))}`;
 function itemCaixinha({ c, saldo }) {
@@ -931,7 +982,8 @@ app.addEventListener("click", async (ev) => {
   const { acao, id } = el.dataset;
   if (acao === "novo") formulario();
   if (acao === "editar-orcamento") formularioOrcamento();
-  if (acao === "prever") {
+  if (acao === "prever-mes") E.mes = el.dataset.mes;
+  if (acao === "prever" || acao === "prever-mes") {
     const amanha = isoLocal(new Date(Date.now() + 864e5));
     formulario(null, amanha.startsWith(E.mes) || E.mes > amanha.slice(0, 7) ? (amanha.startsWith(E.mes) ? amanha : `${E.mes}-01`) : hoje());
   }

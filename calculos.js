@@ -261,6 +261,46 @@ export function ajustarComBanco(cartao, lancamentos, transferencias, hoje, totai
   return { faturas_iniciais: iniciais, saldo_inicial: semFatura > 0 ? -semFatura : 0, somaFaturas, semFatura, excesso };
 }
 
+/* ---------- Projeção ---------- */
+// Parte do saldo de hoje e aplica, dia a dia, só o que já está registrado para a frente.
+// Compra no cartão não mexe na conta: quem sai é o que falta da fatura, no vencimento.
+// `certo` marca valores que não devem mudar: fatura já fechada e parcela.
+export function projetar({ contas, lancamentos, transferencias, rendimentos = [] }, hoje, quantos = 6) {
+  const minhas = new Map(contas.filter((c) => c.tipo === "conta" && c.acompanhar_desde).map((c) => [c.id, c]));
+  if (!minhas.size) return null;
+  const inicial = arredondar([...minhas.values()].reduce((t, c) => t + saldoConta(c, lancamentos, transferencias, hoje, rendimentos), 0));
+  const inicio = hoje.slice(0, 7), meses = Array.from({ length: quantos }, (_, i) => somarMesAno(inicio, i)), fim = `${meses.at(-1)}-31`;
+  const eventos = [], fora = [], porId = new Map(contas.map((c) => [c.id, c]));
+  for (const l of lancamentos) {
+    if (l.data <= hoje || l.data > fim) continue;
+    const c = porId.get(l.conta_id);
+    if (c?.tipo === "caixinha" || (c?.tipo === "cartao" && l.fatura_mes)) continue;
+    if (c && !minhas.has(c.id)) { fora.push(l); continue; }
+    eventos.push({ especie: l.tipo, data: l.data, efeito: l.tipo === "receita" ? l.valor : -l.valor, certo: l.serie_tipo === "parcela", semConta: !c, item: l });
+  }
+  for (const t of transferencias) {
+    if (t.data <= hoje || t.data > fim) continue;
+    const efeito = (minhas.has(t.para_conta_id) ? t.valor : 0) - (minhas.has(t.de_conta_id) || (!t.de_conta_id && t.fatura_mes) ? t.valor : 0);
+    if (efeito) eventos.push({ especie: t.fatura_mes ? "fatura" : "transferencia", data: t.data, efeito, certo: true, item: t });
+  }
+  for (const c of contas) if (c.tipo === "cartao") for (const f of faturasDoCartao(c, lancamentos, transferencias, hoje)) {
+    const data = f.vencimento < hoje ? hoje : f.vencimento;
+    if (f.falta > 0 && data <= fim) eventos.push({ especie: "fatura", data, efeito: -f.falta, certo: ["fechada", "vencida"].includes(f.situacao), cartao: c, fatura: f });
+  }
+  eventos.sort((a, b) => a.data.localeCompare(b.data) || b.efeito - a.efeito);
+  let saldo = inicial;
+  for (const e of eventos) e.saldo = saldo = arredondar(saldo + e.efeito);
+  let anterior = inicial, menor = { data: hoje, saldo: inicial };
+  return { inicial, eventos, fora, meses: meses.map((mes) => {
+    const deste = eventos.filter((e) => e.data.startsWith(mes));
+    // O menor saldo olha o fim de cada dia, porque a ordem dentro do dia não é conhecida.
+    deste.forEach((e, i) => { if (deste[i + 1]?.data !== e.data && (e.saldo < menor.saldo || (menor.data === hoje && e.data === hoje))) menor = { data: e.data, saldo: e.saldo }; });
+    const total = (bom) => arredondar(deste.filter(bom).reduce((t, e) => t + e.efeito, 0));
+    anterior = deste.at(-1)?.saldo ?? anterior;
+    return { mes, eventos: deste, entra: total((e) => e.efeito > 0), sai: -total((e) => e.efeito < 0) || 0, final: anterior, menor };
+  }) };
+}
+
 /* ---------- Backup ---------- */
 const chaveNome = (x) => `${x.tipo ?? ""}|${x.nome.trim().toLowerCase()}`;
 export const mesmoNome = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
