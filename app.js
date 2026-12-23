@@ -3,8 +3,8 @@ import {
   resumo, porDia as gastoPorDia, comparar, saldoConta, extratoCaixinha, datasDaFatura, faturaDe, inicioDoCiclo, marcarFaturas,
   fatura, faturasDoCartao, limiteDisponivel, limiteUsado, faturasAjustaveis, ajustarComBanco, planejarRestauracao,
   planejado, orcamentoDoMes, gravarOrcamento, mediaPorCategoria, projetar,
-  historicoSaldo, progressoMeta, compromissos, gastosPorMes,
-} from "./calculos.js?v=10";
+  recorrentes, mudancas, destaques, historicoSaldo, progressoMeta, compromissos, gastosPorMes,
+} from "./calculos.js?v=11";
 
 // Chave pública: quem protege os dados são as regras por usuário no banco (RLS).
 const SUPABASE_URL = "https://vsbwjxleruixyfsrbjmq.supabase.co";
@@ -58,7 +58,7 @@ function rota() {
   const [r, id] = partes();
   if (r === "fatura") return conta(id)?.tipo === "cartao" ? r : "contas";
   if (r === "caixinha") return conta(id)?.tipo === "caixinha" && conta(id).acompanhar_desde ? r : "contas";
-  return ["mes", "orcamento", "projecao", "lancamentos", "contas", "ano", "ajustes"].includes(r) ? r : "mes";
+  return ["mes", "alertas", "orcamento", "projecao", "lancamentos", "contas", "ano", "ajustes"].includes(r) ? r : "mes";
 }
 
 const TRACOS = {
@@ -185,13 +185,13 @@ const PAGINAS = { mes: "Mês", lancamentos: "Lançamentos", contas: "Contas", an
 function desenhar() {
   if (!E.usuario) return;
   const r = rota();
-  const ativa = ["fatura", "caixinha", "projecao"].includes(r) ? "contas" : r === "orcamento" ? "mes" : r;
+  const ativa = ["fatura", "caixinha", "projecao"].includes(r) ? "contas" : ["orcamento", "alertas"].includes(r) ? "mes" : r;
   const link = (p) => `<a href="#${p}" class="ir-${p}" ${p === ativa ? 'aria-current="page"' : ""}>${svg(p)}${PAGINAS[p]}</a>`;
   app.innerHTML = `
     <nav class="menu" aria-label="Principal">${link("mes")}${link("lancamentos")}
       <button class="novo" data-acao="novo" aria-label="Novo lançamento">${svg("mais")}<span>Lançar</span></button>
       ${link("contas")}${link("ano")}${link("ajustes")}</nav>
-    <main class="quadro">${{ mes: telaMes, orcamento: telaOrcamento, projecao: telaProjecao, lancamentos: telaLancamentos, contas: telaContas, fatura: telaFatura, caixinha: telaCaixinha, ano: telaAno, ajustes: telaAjustes }[r]()}</main>`;
+    <main class="quadro">${{ mes: telaMes, orcamento: telaOrcamento, alertas: telaAlertas, projecao: telaProjecao, lancamentos: telaLancamentos, contas: telaContas, fatura: telaFatura, caixinha: telaCaixinha, ano: telaAno, ajustes: telaAjustes }[r]()}</main>`;
   if (r === "lancamentos") ligarFiltros();
 }
 const ATALHO_AJUSTES = `<a class="icone atalho-ajustes" href="#ajustes" aria-label="Ajustes">${svg("ajustes")}</a>`;
@@ -214,7 +214,7 @@ function telaMes() {
   const ls = doMes(E.mes), gastos = despesas(ls), { entrou, saiu, saldo } = resumo(E.lancamentos, E.mes);
   if (!ls.length) {
     return `${topoPeriodo()}${avisosFatura()}<div class="vazio"><p>Nenhum lançamento em ${nomeMes(E.mes).toLowerCase()}. ${E.lancamentos.length ? "" : "Comece lançando seu salário e os gastos de hoje, ou traga o histórico da planilha em Ajustes."}</p>
-      <button class="botao" data-acao="novo">Lançar agora</button></div>${blocoOrcamento()}${E.mes === hoje().slice(0, 7) ? blocoProjecao() : ""}`;
+      <button class="botao" data-acao="novo">Lançar agora</button></div>${blocoOrcamento()}${E.mes === hoje().slice(0, 7) ? `${blocoProjecao()}${blocoAlertas()}` : ""}`;
   }
   const maior = Math.max(entrou, saiu);
   const [a, m] = E.mes.split("-").map(Number), total = diasNoMes(a, m);
@@ -237,8 +237,57 @@ function telaMes() {
     <section class="saldo"><p>${atual ? "Sobra do mês" : "Resultado do mês"}</p>
       <p class="valor ${saldo < 0 ? "alerta" : ""}">${R(saldo)}</p><p class="frase">${frase}</p>
       <dl class="fluxo">${fluxo("Entrou", entrou, "receita")}${fluxo("Saiu", saiu, "despesa")}</dl></section>
-    ${blocoOrcamento()}${atual ? blocoProjecao() : ""}
+    ${atual ? blocoAlertas() : E.mes < hoje().slice(0, 7) ? blocoResumo(E.mes) : ""}${blocoOrcamento()}${atual ? blocoProjecao() : ""}
     <div class="grade duas">${blocoDias(gastos, total, atual ? diaHoje : null)}${blocoCategorias(gastos, saiu)}</div>`;
+}
+/* Alertas dispensados ficam só neste aparelho. */
+const lerDispensados = () => { try { return JSON.parse(localStorage.getItem("financeiro.dispensados")) ?? []; } catch { return []; } };
+function repetidos() {
+  const fora = new Set(lerDispensados());
+  return recorrentes(E.lancamentos, hoje()).filter((x) => !fora.has(`repete:${x.chave}`));
+}
+function alertas() {
+  const mes = hoje().slice(0, 7), fora = new Set(lerDispensados()), lista = [], anterior = somarMesAno(mes, -1);
+  for (const x of mudancas(E.lancamentos, mes, hoje()).filter((m) => m.subiu)) lista.push({ chave: `subiu:${x.id}:${mes}`, titulo: `${nomeCategoria(x.id)} acima do normal`, texto: `${R(x.valor)} este mês. Nos meses anteriores, a média até esta altura era ${R(x.media)}.`, acao: "ver-gastos", id: x.id });
+  for (const i of orcamentoDe(mes).itens) if (i.plano && i.usado >= i.plano * .8 && i.usado <= i.plano) lista.push({ chave: `limite:${i.id}:${mes}`, titulo: `${i.nome} ${i.usado === i.plano ? "no limite" : "perto do limite"}`, texto: i.usado === i.plano ? `Já usou todo o orçamento, de ${R(i.plano)}.` : `Já usou ${Math.floor((i.usado / i.plano) * 100)}% do orçamento. Restam ${R(i.plano - i.usado)}.`, acao: "ver-gastos", id: i.id });
+  for (const x of repetidos()) {
+    if (x.subiu) lista.push({ chave: `preco:${x.chave}:${x.ultimo.data}`, titulo: `${x.nome} ficou mais caro`, texto: `Passou de ${R(x.anterior)} para ${R(x.valor)} em ${dataCurta(x.ultimo.data)}.`, acao: "editar", id: x.ultimo.id });
+    if (x.atrasada) lista.push({ chave: `falta:${x.chave}:${mes}`, titulo: `${x.nome} ainda não apareceu`, texto: `Costuma vir perto do dia ${+x.proxima.slice(8)}. Se já pagou, toque para lançar.`, acao: "lancar-repetido", id: x.chave });
+  }
+  if (+hoje().slice(8) <= 7 && doMes(anterior).length) lista.push({ chave: `resumo:${anterior}`, titulo: `O resumo de ${MESES[+anterior.slice(5) - 1].toLowerCase()} está pronto`, texto: "Veja o que mudou no mês que fechou.", acao: "ver-resumo", id: anterior });
+  return lista.filter((a) => !fora.has(a.chave));
+}
+const itemAlerta = (a) => `<li class="alerta-item"><button class="item" data-acao="${a.acao}" data-id="${esc(a.id)}"><span><b>${esc(a.titulo)}</b><span class="fraco">${esc(a.texto)}</span></span></button><button class="icone" data-acao="dispensar" data-chave="${esc(a.chave)}" aria-label="Dispensar: ${esc(a.titulo)}">${svg("fechar")}</button></li>`;
+function blocoAlertas() {
+  const lista = alertas();
+  return `<section class="folha avulsa resumo-alertas"><header><h2>Alertas</h2><a class="link" href="#alertas">${lista.length > 3 ? `Ver os ${lista.length}` : "Ver mais"}</a></header>
+    ${lista.length ? `<ul class="lista">${lista.slice(0, 3).map(itemAlerta).join("")}</ul>` : '<p class="fraco">Nada fora do normal agora.</p>'}</section>`;
+}
+function blocoResumo(mes) {
+  const { entrou, saiu, saldo } = resumo(E.lancamentos, mes), d = destaques(E.lancamentos, mes), mud = mudancas(E.lancamentos, mes, hoje()), subiu = mud.find((m) => m.subiu), caiu = mud.findLast((m) => m.caiu);
+  if (!entrou && !saiu) return "";
+  const pontos = [
+    entrou ? `Entraram ${R(entrou)} e saíram ${R(saiu)}. ${saldo >= 0 ? `Sobraram ${R(saldo)}` : `Faltaram ${R(-saldo)}`}.` : `Saíram ${R(saiu)}. Não há receita lançada.`,
+    d.categoria?.total > 0 && saiu > 0 ? `${esc(nomeCategoria(d.categoria.id))} pesou mais: ${R(d.categoria.total)}, ${Math.round((d.categoria.total / saiu) * 100)}% dos gastos.` : "",
+    d.maior?.valor > 0 ? `O maior gasto foi ${esc(d.maior.descricao || nomeCategoria(d.maior.categoria_id))}, de ${R(d.maior.valor)}, em ${dataCurta(d.maior.data)}.` : "",
+    d.frequente ? `${esc(d.frequente.nome)} apareceu ${d.frequente.vezes} vezes, somando ${R(d.frequente.total)}.` : "",
+    subiu ? `${esc(nomeCategoria(subiu.id))} subiu: ${R(subiu.dif)} acima da média dos meses anteriores.` : "",
+    caiu ? `${esc(nomeCategoria(caiu.id))} caiu: ${R(-caiu.dif)} abaixo da média dos meses anteriores.` : "",
+  ].filter(Boolean);
+  return `<section class="folha avulsa resumo-mes"><header><h2>Resumo de ${MESES[+mes.slice(5) - 1].toLowerCase()}</h2></header><ul class="pontos">${pontos.map((x) => `<li>${x}</li>`).join("")}</ul></section>`;
+}
+function telaAlertas() {
+  const lista = alertas(), reps = repetidos(), mes = hoje().slice(0, 7), anterior = somarMesAno(mes, -1), dispensados = lerDispensados().length;
+  const meses = new Set(E.lancamentos.filter((l) => l.tipo === "despesa" && l.data.slice(0, 7) < mes).map((l) => l.data.slice(0, 7))).size;
+  const total = soma(reps);
+  return `<header class="topo"><h1>Alertas</h1><a class="link" href="#mes">Mês</a></header>
+    <div class="grade duas"><div class="grade">
+      <section class="folha" id="alertas-agora"><header><h2>Agora</h2></header>${lista.length ? `<ul class="lista">${lista.map(itemAlerta).join("")}</ul>` : `<p class="fraco">Nada fora do normal agora.</p>`}
+        ${meses < 3 ? `<p class="fraco nota-historico">${meses ? `Há gastos de ${meses} ${meses === 1 ? "mês anterior" : "meses anteriores"}` : "Ainda não há gastos de meses anteriores"}. Para comparar categorias, o app precisa de 2 meses completos. Para achar gastos que se repetem, de 3. Importar a planilha em Ajustes traz esse histórico de uma vez.</p>` : ""}
+        ${dispensados ? '<button class="link" data-acao="redefinir-alertas">Mostrar de novo o que dispensei</button>' : ""}</section>
+      ${blocoResumo(anterior)}</div>
+      <section class="folha" id="repetidos"><header><h2>Gastos que se repetem</h2>${reps.length ? `<span class="num">${R(total)} por mês</span>` : ""}</header>
+        ${reps.length ? `<p class="fraco">O app achou estes pelo nome e pelo valor. Se algum não for mensal, dispense.</p><ul class="lista">${reps.map((x) => `<li class="alerta-item"><div class="item"><span><b>${esc(x.nome)}</b><span class="fraco">${R(x.valor)}, há ${x.meses} meses seguidos. ${x.prevista ? "Próximo mês já previsto." : `Próximo perto de ${dataCurta(x.proxima)}.`}</span></span>${x.prevista ? "" : `<button class="link" data-acao="prever-repetido" data-id="${esc(x.chave)}" aria-label="Prever ${esc(x.nome)}">Prever</button>`}</div><button class="icone" data-acao="dispensar" data-chave="repete:${esc(x.chave)}" aria-label="${esc(x.nome)} não se repete">${svg("fechar")}</button></li>`).join("")}</ul>` : '<p class="fraco">Assinaturas e contas fixas aparecem aqui quando o mesmo nome surge uma vez por mês, há pelo menos 3 meses, com valor parecido.</p>'}</section></div>`;
 }
 // Faturas fechadas sem pagamento, ou abertas que vencem em até 7 dias.
 function avisosFatura() {
@@ -627,14 +676,14 @@ function confirmar(titulo, texto, opcoes) {
   });
 }
 
-function formulario(l = null, dia = null) {
+function formulario(l = null, dia = null, modelo = null) {
   const padrao = dia ?? (E.mes === hoje().slice(0, 7) ? hoje() : `${E.mes}-01`);
-  const ini = l ?? { tipo: "despesa", data: padrao, descricao: "", categoria_id: "", conta_id: localStorage.getItem("financeiro.conta") || "" };
+  const ini = l ?? { tipo: "despesa", data: padrao, descricao: "", categoria_id: "", conta_id: localStorage.getItem("financeiro.conta") || "", ...modelo };
   const historico = [...new Set(E.lancamentos.map((x) => x.descricao).filter(Boolean))].slice(0, 200);
   abrirDialogo(`<form>
     <header><h2 id="dialogo-titulo">${l ? "Editar lançamento" : "Novo lançamento"}</h2><button type="button" class="icone" data-fechar aria-label="Fechar">${svg("fechar")}</button></header>
     <div class="segmentos" role="radiogroup" aria-label="Tipo">${[["despesa", "Despesa"], ["receita", "Receita"]].map(([v, n]) => `<label><input type="radio" name="tipo" value="${v}" ${v === ini.tipo ? "checked" : ""}><span>${n}</span></label>`).join("")}</div>
-    <label class="campo valor-grande"><span>Valor em reais</span><input name="valor" inputmode="decimal" autocomplete="off" placeholder="0,00" value="${l ? editavel(Math.abs(l.valor)) : ""}" required ${l ? "" : "autofocus"}></label>
+    <label class="campo valor-grande"><span>Valor em reais</span><input name="valor" inputmode="decimal" autocomplete="off" placeholder="0,00" value="${l || modelo ? editavel(Math.abs(ini.valor)) : ""}" required ${l ? "" : "autofocus"}></label>
     <label class="campo"><span>Descrição</span><input name="descricao" maxlength="200" autocomplete="off" list="historico" value="${esc(ini.descricao)}"></label>
     <datalist id="historico">${historico.map((d) => `<option value="${esc(d)}">`).join("")}</datalist>
     <div class="dupla"><label class="campo"><span>Categoria</span><select name="categoria"></select></label>
@@ -648,7 +697,7 @@ function formulario(l = null, dia = null) {
     <div class="acoes">${l ? `<button type="button" class="botao perigo" id="excluir">Excluir</button>` : `<button class="botao" value="outro">Salvar e novo</button>`}<button class="botao principal" value="fechar">Salvar</button></div>
   </form>`);
   const f = dialogo.querySelector("form");
-  let escolheu = Boolean(l);
+  let escolheu = Boolean(l || modelo);
 
   const montarContas = (sel) => {
     const opcoes = E.contas.filter((c) => c.tipo === "conta" || (c.tipo === "cartao" && f.tipo.value === "despesa") || (c.tipo === "caixinha" && c.id === l?.conta_id));
@@ -689,6 +738,7 @@ function formulario(l = null, dia = null) {
   }
   montarContas(ini.conta_id);
   montarFatura(ini.fatura_mes?.slice(0, 7));
+  if (modelo?.repete) { f.repete.value = "repetir"; f.vezes.value = modelo.repete; }
   montarCategorias(ini.categoria_id);
   f.addEventListener("input", (ev) => {
     f.valor.setCustomValidity("");
@@ -1077,6 +1127,14 @@ app.addEventListener("click", async (ev) => {
   if (!el) return;
   const { acao, id } = el.dataset;
   if (acao === "novo") formulario();
+  if (acao === "ver-gastos") { E.mes = hoje().slice(0, 7); E.filtro = { busca: "", tipo: "despesa", categoria: id }; location.hash = "lancamentos"; }
+  if (acao === "ver-resumo") { E.mes = id; if (rota() === "mes") { desenhar(); scrollTo(0, 0); } else location.hash = "mes"; }
+  if (acao === "dispensar") { localStorage.setItem("financeiro.dispensados", JSON.stringify([...lerDispensados(), el.dataset.chave].slice(-300))); const y = scrollY; desenhar(); scrollTo(0, y); avisar("Dispensado neste aparelho."); }
+  if (acao === "redefinir-alertas") { localStorage.removeItem("financeiro.dispensados"); desenhar(); }
+  if (acao === "lancar-repetido" || acao === "prever-repetido") {
+    const x = repetidos().find((y) => y.chave === id), { descricao, categoria_id, conta_id } = x.ultimo;
+    formulario(null, null, { descricao, categoria_id, conta_id, valor: x.valor, data: x.proxima, repete: acao === "prever-repetido" ? 6 : null });
+  }
   if (acao === "editar-orcamento") formularioOrcamento();
   if (acao === "prever-mes") E.mes = el.dataset.mes;
   if (acao === "prever" || acao === "prever-mes") {

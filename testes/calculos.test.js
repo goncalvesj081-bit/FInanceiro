@@ -121,6 +121,27 @@ test("meta: quanto falta, quanto por mês e quando chega no ritmo", () => {
   equal(c.progressoMeta(k, [], 999.99, hoje).porcento, 99);
   equal(c.progressoMeta({ ...k, meta_valor: null }, [], 5, hoje), null);
 });
+const gasto = (data, valor, descricao, x = {}) => ({ tipo: "despesa", data, valor, descricao, categoria_id: null, ...x });
+test("recorrentes: mesmo nome, uma vez por mês, valor parecido", () => {
+  const hoje = "2026-12-22", rep = (nome, meses, vs, dia = "10") => meses.map((m, i) => gasto(`2026-${m}-${dia}`, vs[i] ?? vs[0], nome));
+  const ls = [...rep("NETFLIX.COM 0912", ["09", "10", "11"], [40]), gasto("2026-12-10", 45, "Netflix"), ...rep("Internet", ["09", "10", "11"], [100]), ...rep("Mercado", ["10", "11", "12"], [100, 300, 50]),
+    ...rep("Padaria", ["10", "11", "12"], [10]), gasto("2026-12-20", 10, "Padaria"), ...rep("Academia", ["08", "09", "10"], [80]), ...rep("TV", ["10", "11", "12"], [50]).map((l) => ({ ...l, serie_tipo: "parcela" })), ...rep("", ["10", "11", "12"], [5]), ...rep("Água", ["11", "12"], [60])];
+  const r = c.recorrentes(ls, hoje);
+  deepEqual(r.map((x) => [x.chave, x.valor, x.meses, x.subiu, x.atrasada, x.proxima]), [["internet", 100, 3, false, true, "2026-12-10"], ["netflix", 45, 4, true, false, "2027-01-10"]]);
+  deepEqual([c.recorrentes(ls, "2026-12-12").find((x) => x.chave === "internet").atrasada, c.recorrentes([...ls, gasto("2027-01-10", 45, "Netflix com")], hoje)[1].prevista], [false, true]);
+});
+test("mudanças: precisa de 2 meses completos e tolera conta paga antes", () => {
+  const cat = (data, valor, id) => gasto(data, valor, "", { categoria_id: id }), hoje = "2026-12-10";
+  const ls = [cat("2026-09-20", 1, "x"), ...["10", "11"].flatMap((m) => [cat(`2026-${m}-05`, 100, "a"), cat(`2026-${m}-14`, 900, "aluguel"), cat(`2026-${m}-25`, 500, "a")]), cat("2026-12-05", 180, "a"), cat("2026-12-09", 900, "aluguel"), cat("2026-12-20", 999, "a")];
+  deepEqual(c.mudancas(ls, "2026-12", hoje).filter((x) => x.subiu), [{ id: "a", valor: 180, media: 100, dif: 80, subiu: true, caiu: false }]);
+  deepEqual(c.mudancas(ls, "2026-11", hoje), []);
+  deepEqual(c.mudancas([], "2026-12", hoje), []);
+});
+test("destaques do mês", () => {
+  const ls = [gasto("2026-11-01", 20, "iFood"), gasto("2026-11-02", 25, "ifood"), gasto("2026-11-03", 30, "IFOOD 22"), gasto("2026-11-09", 900, "Aluguel", { categoria_id: "m" })], d = c.destaques(ls, "2026-11");
+  deepEqual([d.maior.valor, d.categoria, d.frequente.vezes, d.frequente.total], [900, { id: "m", total: 900 }, 3, 75]);
+  deepEqual(c.destaques([], "2026-11"), { maior: null, categoria: null, frequente: null });
+});
 test("em que fatura a compra entra", () => {
   const casos = [
     [25, 5, "2026-12-24", "2027-01"], [25, 5, "2026-12-25", "2027-02"], [25, 5, "2026-12-26", "2027-02"],

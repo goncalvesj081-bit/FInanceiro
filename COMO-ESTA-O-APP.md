@@ -26,6 +26,14 @@ Situação em 22/12/2026.
 - Sugere valores pela média dos últimos 3 meses com gastos.
 - Parcelas de compras anteriores ao app não entram no orçamento. A tela avisa quando existem.
 
+### Alertas
+- Categoria acima do normal, comparada com a média dos 3 meses anteriores até a mesma altura do mês.
+- Categoria perto do limite do orçamento.
+- Gastos que se repetem todo mês: lista, aviso de aumento de preço e de cobrança que não apareceu. Dá para prever os próximos meses a partir deles.
+- Resumo de cada mês fechado, com o que mais pesou e o que mudou.
+- São sugestões: nada é lançado nem alterado sozinho. O cálculo é feito no aparelho, e nenhum dado sai para outro serviço.
+- Alerta dispensado some só no aparelho em que foi dispensado.
+
 ### Projeção de saldo
 - Quanto deve ter na conta no fim deste mês e dos próximos 5, partindo do saldo de hoje.
 - Considera receitas e despesas lançadas com data futura, faturas no vencimento, transferências e caixinhas.
@@ -94,7 +102,7 @@ A lista de arquivos e as instruções para mexer no código estão no [README](R
 
 ## O que já foi testado
 
-- Cadastro de lançamentos, parcelas, edição, exclusão, busca, orçamento, projeção, relatórios, metas, importação, CSV, backup, cartões, faturas e pagamentos, com uma imitação do Supabase e da planilha.
+- Cadastro de lançamentos, parcelas, edição, exclusão, busca, orçamento, projeção, relatórios, metas, alertas, importação, CSV, backup, cartões, faturas e pagamentos, com uma imitação do Supabase e da planilha.
 - Telas no celular e no computador, nos temas claro e escuro.
 - Proteção entre usuários, no banco de verdade.
 
@@ -110,7 +118,7 @@ A lista de arquivos e as instruções para mexer no código estão no [README](R
 
 - Uso sem internet
 - Gravação na planilha do Google junto com o Supabase
-- Alertas inteligentes
+- Perguntas em linguagem natural sobre os dados
 - Juros, multa ou crédito passados automaticamente de uma fatura para outra
 - Repetição sem data para acabar
 - Editar várias parcelas de uma vez

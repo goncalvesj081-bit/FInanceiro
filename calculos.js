@@ -354,6 +354,71 @@ export function gastosPorMes(lancamentos, ano, categoria = null) {
   return Array.from({ length: 12 }, (_, i) => soma(ls.filter((l) => +l.data.slice(5, 7) === i + 1)));
 }
 
+/* ---------- Alertas ----------
+   Tudo aqui é sugestão a partir do histórico. Sem meses suficientes, não há resposta. */
+// "NETFLIX.COM 12/11" e "Netflix" são o mesmo gasto: ignora números, acentos e endereço de site.
+export const chaveGasto = (descricao) => {
+  const palavras = letras(descricao).split(" "), nome = palavras.filter((p) => !["www", "com", "br"].includes(p));
+  return (nome.length ? nome : palavras).join(" ");
+};
+const letras = (descricao) => (descricao ?? "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^\p{L}]+/gu, " ").trim();
+const mediana = (vs) => [...vs].sort((a, b) => a - b)[Math.floor(vs.length / 2)];
+
+// Gastos que aparecem uma vez por mês, há 3 meses seguidos ou mais, com valor parecido.
+export function recorrentes(lancamentos, hoje) {
+  const atual = hoje.slice(0, 7), grupos = new Map();
+  for (const l of lancamentos) {
+    const chave = chaveGasto(l.descricao);
+    if (l.tipo === "despesa" && l.valor > 0 && l.serie_tipo !== "parcela" && chave) grupos.set(chave, [...(grupos.get(chave) ?? []), l]);
+  }
+  const achados = [];
+  for (const [chave, todos] of grupos) {
+    const ls = todos.filter((l) => l.data <= hoje).sort((a, b) => b.data.localeCompare(a.data)), ultimo = ls[0];
+    if (!ultimo || ultimo.data.slice(0, 7) < somarMesAno(atual, -1)) continue;
+    const seguidos = [];
+    for (let mes = ultimo.data.slice(0, 7); ; mes = somarMesAno(mes, -1)) {
+      const doMes = ls.filter((l) => l.data.startsWith(mes));
+      if (doMes.length !== 1) { if (doMes.length) seguidos.length = 0; break; }
+      seguidos.push(doMes[0]);
+    }
+    const meio = seguidos.length >= 3 ? mediana(seguidos.map((l) => l.valor)) : 0;
+    if (!meio || seguidos.some((l) => l.valor < meio * .6 || l.valor > meio * 1.6)) continue;
+    const dia = +ultimo.data.slice(8), temEm = (mes) => todos.some((l) => l.data.startsWith(mes)), falta = !temEm(atual), mes = falta ? atual : somarMesAno(atual, 1);
+    const proxima = diaNoMes(mes, dia), anterior = seguidos[1].valor, dif = arredondar(ultimo.valor - anterior);
+    achados.push({ chave, nome: ultimo.descricao.trim(), ultimo, valor: ultimo.valor, anterior, meses: seguidos.length, proxima, prevista: temEm(somarMesAno(atual, 1)),
+      subiu: dif >= 1 && dif > anterior * .03, atrasada: falta && Date.parse(hoje) - Date.parse(proxima) > 3 * 864e5 });
+  }
+  return achados.sort((a, b) => b.valor - a.valor);
+}
+// Gasto de cada categoria no mês contra a média dos 3 meses anteriores completos. No mês em
+// andamento, a média vai até 5 dias depois de hoje, para uma conta paga antes não virar alerta.
+export function mudancas(lancamentos, mes, hoje) {
+  const gastos = lancamentos.filter((l) => l.tipo === "despesa"), inicio = lancamentos.map((l) => l.data).sort()[0], andando = mes === hoje.slice(0, 7);
+  if (!inicio || mes > hoje.slice(0, 7)) return [];
+  const primeiro = +inicio.slice(8) <= 5 ? inicio.slice(0, 7) : somarMesAno(inicio.slice(0, 7), 1);
+  const meses = [1, 2, 3].map((n) => somarMesAno(mes, -n)).filter((m) => m >= primeiro);
+  if (meses.length < 2) return [];
+  const ate = andando ? +hoje.slice(8) + 5 : 31;
+  return [...new Set(gastos.map((l) => l.categoria_id).filter(Boolean))].map((id) => {
+    const minhas = gastos.filter((l) => l.categoria_id === id);
+    const valor = soma(minhas.filter((l) => l.data.startsWith(mes) && l.data <= hoje));
+    const media = arredondar(soma(minhas.filter((l) => meses.includes(l.data.slice(0, 7)) && +l.data.slice(8) <= ate)) / meses.length);
+    const dif = arredondar(valor - media);
+    return { id, valor, media, dif, subiu: media > 0 && dif >= 50 && valor > media * 1.3, caiu: !andando && media > 0 && dif <= -50 && valor < media * .7 };
+  }).sort((a, b) => b.dif - a.dif);
+}
+// O que mais pesou num mês: maior gasto, maior categoria e o lugar que mais se repetiu.
+export function destaques(lancamentos, mes) {
+  const gastos = lancamentos.filter((l) => l.tipo === "despesa" && l.data.startsWith(mes)), somas = new Map(), lugares = new Map();
+  for (const l of gastos) {
+    somas.set(l.categoria_id ?? null, arredondar((somas.get(l.categoria_id ?? null) ?? 0) + l.valor));
+    const chave = chaveGasto(l.descricao), x = lugares.get(chave) ?? { nome: l.descricao, vezes: 0, total: 0 };
+    if (chave && l.valor > 0) lugares.set(chave, { ...x, vezes: x.vezes + 1, total: arredondar(x.total + l.valor) });
+  }
+  const primeiro = (xs, f) => [...xs].sort((a, b) => f(b) - f(a))[0] ?? null, categoria = primeiro(somas, (x) => x[1]), lugar = primeiro(lugares.values(), (x) => x.vezes * 1e6 + x.total);
+  return { maior: primeiro(gastos, (l) => l.valor), categoria: categoria && { id: categoria[0], total: categoria[1] }, frequente: lugar?.vezes >= 3 ? lugar : null };
+}
+
 /* ---------- Backup ---------- */
 const chaveNome = (x) => `${x.tipo ?? ""}|${x.nome.trim().toLowerCase()}`;
 export const mesmoNome = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
