@@ -4,6 +4,6 @@
   "type": "module",
   "scripts": {
     "test": "node --test testes/calculos.test.js",
-    "test:telas": "node testes/telas.js & a=$!; node testes/cartoes.js & b=$!; node testes/orcamento.js & c=$!; node testes/projecao.js & d=$!; wait $a; x=$?; wait $b; y=$?; wait $c; z=$?; wait $d; w=$?; exit $((x + y + z + w))"
+    "test:telas": "node testes/telas.js & a=$!; node testes/cartoes.js & b=$!; node testes/orcamento.js & c=$!; node testes/projecao.js & d=$!; node testes/relatorios.js & e=$!; wait $a; x=$?; wait $b; y=$?; wait $c; z=$?; wait $d; w=$?; wait $e; v=$?; exit $((x + y + z + w + v))"
   }
 }

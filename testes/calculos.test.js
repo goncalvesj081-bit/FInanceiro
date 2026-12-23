@@ -92,6 +92,24 @@ test("projeção: fatura vencida sai hoje, pagamento agendado não desconta em d
   deepEqual(c.projetar(agendado, "2026-12-22", 1).eventos.map((e) => [e.data, e.efeito]), [["2026-12-24", -300]]);
   equal(c.projetar({ ...base, contas: [k] }, "2026-12-22"), null);
 });
+test("histórico do saldo começa quando todas as contas têm saldo", () => {
+  const contas = [{ id: "a", tipo: "conta", saldo_inicial: 100, acompanhar_desde: "2026-08-10" }, { id: "b", tipo: "conta", saldo_inicial: 50, acompanhar_desde: "2026-10-15" }];
+  const lancamentos = [{ tipo: "despesa", data: "2026-11-02", valor: 30, conta_id: "a" }];
+  deepEqual(c.historicoSaldo({ contas, lancamentos, transferencias: [] }, "2026-12-22"), [{ data: "2026-10-31", saldo: 150 }, { data: "2026-11-30", saldo: 120 }, { data: "2026-12-22", saldo: 120 }]);
+  deepEqual(c.historicoSaldo({ contas: [], lancamentos, transferencias: [] }, "2026-12-22"), []);
+});
+test("compromissos: fatura no vencimento, conta na data, parcelas sem repetir a fatura atual", () => {
+  const k = { id: "k", tipo: "cartao", saldo_inicial: -90, dia_fechamento: 19, dia_vencimento: 25, acompanhar_desde: "2026-11-19", faturas_iniciais: { "2026-12": 300, "2027-01": 200, "2027-02": 100 } };
+  const L = (data, valor, conta_id, x = {}) => ({ tipo: "despesa", data, valor, conta_id, ...x });
+  const lancamentos = [L("2026-12-21", 40, "k", { fatura_mes: "2027-01-01", serie_tipo: "parcela" }), L("2027-01-21", 40, "k", { fatura_mes: "2027-02-01", serie_tipo: "parcela" }), L("2027-01-22", 15, "k", { fatura_mes: "2027-02-01", serie_tipo: "repeticao" }), L("2026-12-28", 900, null), L("2026-12-20", 5, null), L("2027-01-03", 60, null, { serie_tipo: "parcela" })];
+  const r = c.compromissos({ contas: [k], lancamentos, transferencias: [] }, "2026-12-22");
+  deepEqual(r.meses, [{ mes: "2026-12", faturas: 300, contas: 900, total: 1200 }, { mes: "2027-01", faturas: 240, contas: 60, total: 300 }, { mes: "2027-02", faturas: 155, contas: 0, total: 155 }]);
+  deepEqual([r.emAberto, r.parcelas, r.semMes, r.total], [540, 290, 90, 1745]);
+});
+test("gastos por mês filtram a categoria e descontam estorno", () => {
+  const ls = [{ tipo: "despesa", data: "2026-01-02", valor: 10, categoria_id: "a" }, { tipo: "despesa", data: "2026-01-09", valor: -4, categoria_id: "a" }, { tipo: "despesa", data: "2026-03-09", valor: 7, categoria_id: null }, { tipo: "receita", data: "2026-01-02", valor: 99, categoria_id: null }];
+  deepEqual([c.gastosPorMes(ls, "2026")[0], c.gastosPorMes(ls, "2026", "a")[2], c.gastosPorMes(ls, "2026", "nenhuma")[2]], [6, 0, 7]);
+});
 test("em que fatura a compra entra", () => {
   const casos = [
     [25, 5, "2026-12-24", "2027-01"], [25, 5, "2026-12-25", "2027-02"], [25, 5, "2026-12-26", "2027-02"],

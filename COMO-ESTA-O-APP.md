@@ -54,8 +54,12 @@ Situação em 22/12/2026.
 - Transferência entre contas.
 - Aviso na tela do mês quando uma fatura está fechada, vencida ou vence em até 7 dias.
 
-### Ano
-- Quanto entrou, saiu e sobrou em cada mês e no total.
+### Relatórios
+- Situação de hoje: dinheiro na conta, faturas em aberto, parcelas a vencer e orçamento usado.
+- Gráfico do saldo na conta, dos últimos meses e o previsto para os próximos.
+- Quanto já está comprometido em cada mês à frente.
+- Quanto entrou, saiu e sobrou em cada mês do ano e no total, com média e comparação com o ano anterior.
+- Gastos ao longo do ano, de todas as categorias ou de uma só.
 - Gastos do ano por categoria.
 
 ### Ajustes
@@ -89,7 +93,7 @@ A lista de arquivos e as instruções para mexer no código estão no [README](R
 
 ## O que já foi testado
 
-- Cadastro de lançamentos, parcelas, edição, exclusão, busca, orçamento, projeção, importação, CSV, backup, cartões, faturas e pagamentos, com uma imitação do Supabase e da planilha.
+- Cadastro de lançamentos, parcelas, edição, exclusão, busca, orçamento, projeção, relatórios, importação, CSV, backup, cartões, faturas e pagamentos, com uma imitação do Supabase e da planilha.
 - Telas no celular e no computador, nos temas claro e escuro.
 - Proteção entre usuários, no banco de verdade.
 
@@ -105,7 +109,7 @@ A lista de arquivos e as instruções para mexer no código estão no [README](R
 
 - Uso sem internet
 - Gravação na planilha do Google junto com o Supabase
-- Metas, relatórios e alertas inteligentes
+- Metas e alertas inteligentes
 - Juros, multa ou crédito passados automaticamente de uma fatura para outra
 - Repetição sem data para acabar
 - Editar várias parcelas de uma vez

@@ -301,6 +301,41 @@ export function projetar({ contas, lancamentos, transferencias, rendimentos = []
   }) };
 }
 
+/* ---------- Relatórios ---------- */
+// Saldo somado das contas no fim de cada mês e hoje. Começa só quando todas as contas já
+// têm saldo: antes disso, uma conta entrando pareceria dinheiro ganho.
+export function historicoSaldo({ contas, lancamentos, transferencias, rendimentos = [] }, hoje, quantos = 6) {
+  const minhas = contas.filter((c) => c.tipo === "conta" && c.acompanhar_desde);
+  if (!minhas.length) return [];
+  const inicio = minhas.map((c) => c.acompanhar_desde).sort().at(-1), atual = hoje.slice(0, 7);
+  const datas = Array.from({ length: quantos }, (_, i) => diaNoMes(somarMesAno(atual, i - quantos), 31)).filter((d) => d >= inicio);
+  return [...datas, hoje].map((data) => ({ data, saldo: arredondar(minhas.reduce((t, c) => t + saldoConta(c, lancamentos, transferencias, data, rendimentos), 0)) }));
+}
+// Tudo que já está assumido de amanhã em diante: faturas pelo vencimento e despesas fora do cartão.
+export function compromissos({ contas, lancamentos, transferencias }, hoje) {
+  const porMes = new Map(), cartoes = contas.filter((c) => c.tipo === "cartao"), ids = new Set(cartoes.map((c) => c.id));
+  const por = (mes, tipo, valor) => { const m = porMes.get(mes) ?? { mes, faturas: 0, contas: 0 }; m[tipo] = arredondar(m[tipo] + valor); porMes.set(mes, m); };
+  let emAberto = 0, parcelas = 0;
+  const semMes = arredondar(cartoes.reduce((t, c) => t - c.saldo_inicial, 0));
+  for (const c of cartoes) for (const f of faturasDoCartao(c, lancamentos, transferencias, hoje)) {
+    if (f.falta <= 0) continue;
+    por((f.vencimento < hoje ? hoje : f.vencimento).slice(0, 7), "faturas", f.falta);
+    if (f.situacao === "futura") parcelas += Math.min(f.falta, soma(f.compras.filter((l) => l.serie_tipo === "parcela")) + f.anterior);
+    else emAberto += f.falta;
+  }
+  for (const l of lancamentos) if (l.tipo === "despesa" && l.data > hoje && !(ids.has(l.conta_id) && l.fatura_mes)) {
+    por(l.data.slice(0, 7), "contas", l.valor);
+    if (l.serie_tipo === "parcela") parcelas += l.valor;
+  }
+  const meses = [...porMes.values()].map((m) => ({ ...m, total: arredondar(m.faturas + m.contas) })).sort((a, b) => a.mes.localeCompare(b.mes));
+  return { meses, semMes, emAberto: arredondar(emAberto), parcelas: arredondar(parcelas + semMes), total: arredondar(meses.reduce((t, m) => t + m.total, 0) + semMes) };
+}
+// Gastos de cada mês do ano. Categoria nula soma todas; "nenhuma" é o que está sem categoria.
+export function gastosPorMes(lancamentos, ano, categoria = null) {
+  const ls = lancamentos.filter((l) => l.tipo === "despesa" && l.data.startsWith(ano) && (!categoria || (l.categoria_id ?? "nenhuma") === categoria));
+  return Array.from({ length: 12 }, (_, i) => soma(ls.filter((l) => +l.data.slice(5, 7) === i + 1)));
+}
+
 /* ---------- Backup ---------- */
 const chaveNome = (x) => `${x.tipo ?? ""}|${x.nome.trim().toLowerCase()}`;
 export const mesmoNome = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();

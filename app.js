@@ -3,7 +3,8 @@ import {
   resumo, porDia as gastoPorDia, comparar, saldoConta, extratoCaixinha, datasDaFatura, faturaDe, inicioDoCiclo, marcarFaturas,
   fatura, faturasDoCartao, limiteDisponivel, limiteUsado, faturasAjustaveis, ajustarComBanco, planejarRestauracao,
   planejado, orcamentoDoMes, gravarOrcamento, mediaPorCategoria, projetar,
-} from "./calculos.js?v=8";
+  historicoSaldo, compromissos, gastosPorMes,
+} from "./calculos.js?v=9";
 
 // Chave pública: quem protege os dados são as regras por usuário no banco (RLS).
 const SUPABASE_URL = "https://vsbwjxleruixyfsrbjmq.supabase.co";
@@ -23,7 +24,7 @@ const dialogo = document.getElementById("dialogo");
 const E = {
   usuario: null, lancamentos: [], categorias: [], contas: [], transferencias: [], rendimentos: [], orcamentos: [],
   mes: isoLocal(new Date()).slice(0, 7), dia: null,
-  filtro: { busca: "", tipo: "", categoria: "" },
+  filtro: { busca: "", tipo: "", categoria: "" }, relatorio: "",
 };
 
 /* ---------- Utilidades ---------- */
@@ -179,7 +180,7 @@ function telaEntrada(modo = "entrar", recado = "") {
 }
 
 /* ---------- Telas ---------- */
-const PAGINAS = { mes: "Mês", lancamentos: "Lançamentos", contas: "Contas", ano: "Ano", ajustes: "Ajustes" };
+const PAGINAS = { mes: "Mês", lancamentos: "Lançamentos", contas: "Contas", ano: "Relatórios", ajustes: "Ajustes" };
 
 function desenhar() {
   if (!E.usuario) return;
@@ -352,6 +353,61 @@ function ligarFiltros() {
   }
 }
 
+const mesCurto = (am) => MESES[+am.slice(5, 7) - 1].slice(0, 3);
+const tabelaDe = (titulos, linhas) => `<details class="em-tabela"><summary>Ver em tabela</summary><div class="rolagem"><table><thead><tr>${titulos.map((x) => `<th>${x}</th>`).join("")}</tr></thead><tbody>${linhas.map(([a, ...b]) => `<tr><th scope="row">${a}</th>${b.map((x) => `<td>${x}</td>`).join("")}</tr>`).join("")}</tbody></table></div></details>`;
+// Passar o mouse, focar ou tocar num ponto troca o texto da leitura do gráfico.
+const alvo = (texto) => `<button type="button" data-leitura="${esc(texto)}" aria-label="${esc(texto)}"></button>`;
+function situacaoAtual() {
+  const c = compromissos(E, hoje()), saldos = correntes().map((x) => saldoDe(x)).filter((v) => v != null), o = orcamentoDe(hoje().slice(0, 7));
+  const bloco = (nome, valor, nota, link) => `<a class="indicador" href="#${link}"><span>${nome}</span><b class="num">${valor}</b><span class="fraco">${nota}</span></a>`;
+  const indicadores = [
+    ...(saldos.length ? [bloco("Na conta", R(soma(saldos.map((valor) => ({ valor })))), "agora", "contas")] : []),
+    ...(cartoes().length ? [bloco("Faturas em aberto", R(c.emAberto), "fechadas e a atual", "contas")] : []),
+    ...(c.parcelas > 0 ? [bloco("Parcelas a vencer", R(c.parcelas), "depois das faturas atuais", "contas")] : []),
+    ...(o.plano ? [bloco("Orçamento usado", `${Math.round((o.usado / o.plano) * 100)}%`, `de ${R0(o.plano)} no mês`, "orcamento")] : []),
+  ];
+  if (!indicadores.length && !c.meses.length) return "";
+  return `<section class="hoje-relatorio"><h2>Hoje</h2>${indicadores.length ? `<div class="indicadores">${indicadores.join("")}</div>` : ""}<div class="grade duas">${blocoSaldo()}${blocoCompromissos(c)}</div></section>`;
+}
+function blocoSaldo() {
+  const passado = historicoSaldo(E, hoje()), futuro = projetar(E, hoje())?.meses ?? [];
+  const pontos = [...passado.map((x) => ({ ...x, real: true })), ...futuro.map((m) => ({ data: fimDoMes(m.mes), saldo: m.final })).filter((x) => x.data > hoje())];
+  if (pontos.length < 2) return "";
+  const vs = pontos.map((x) => x.saldo), topo = Math.max(...vs, 0), base = Math.min(...vs, 0), faixa = (topo - base) || 1;
+  const x = (i) => ((i + .5) / pontos.length) * 100, y = (v) => ((topo - v) / faixa) * 100, n = passado.length;
+  const linha = (de, ate) => pontos.map((p, i) => [i, p]).slice(de, ate).map(([i, p]) => `${x(i)},${y(p.saldo)}`).join(" ");
+  const nome = (p) => p.data === hoje() ? "Hoje" : mesCurto(p.data), texto = (p) => `${p.data === hoje() ? "Hoje" : `Fim de ${MESES[+p.data.slice(5, 7) - 1].toLowerCase()}`}: ${R(p.saldo)}${p.real ? "" : ", previsto"}`;
+  return `<section class="folha grafico" id="g-saldo"><header><h2>Saldo na conta</h2><a class="link" href="#projecao">Projeção</a></header>
+    <p class="leitura" aria-live="polite">${esc(texto(pontos[n - 1]))}</p>
+    <div class="legenda">${n > 1 ? '<span><i class="traco-real"></i>Até hoje</span>' : ""}<span><i class="traco-previsto"></i>Previsto</span><span><i class="traco-zero"></i>R$ 0</span></div>
+    <div class="curva"><div class="area"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><line x1="0" x2="100" y1="${y(0)}" y2="${y(0)}"/>${n > 1 ? `<polyline points="${linha(0, n)}"/>` : ""}<polyline class="previsto" points="${linha(n - 1, pontos.length)}"/></svg>
+      ${pontos.map((p, i) => `<i class="ponto ${p.real ? "" : "previsto"}" style="left:${x(i)}%;top:${y(p.saldo)}%"></i>`).join("")}
+      <div class="alvos">${pontos.map((p) => alvo(texto(p))).join("")}</div></div>
+      <div class="eixo" aria-hidden="true">${pontos.map((p) => `<span class="${p.data === hoje() ? "hoje" : ""}">${nome(p)}</span>`).join("")}</div></div>
+    ${tabelaDe(["Quando", "Saldo", ""], pontos.map((p) => [p.data === hoje() ? "Hoje" : dataCurta(p.data), R(p.saldo), p.real ? "" : "previsto"]))}</section>`;
+}
+function blocoCompromissos(c) {
+  const vista = c.meses.slice(0, 8), resto = c.meses.slice(8), max = Math.max(...vista.map((m) => m.total), 1);
+  return `<section class="folha" id="g-compromissos"><header><h2>Já comprometido</h2><span class="num">${R(c.total)}</span></header>
+    ${vista.length ? `<ul class="categorias">${vista.map((m) => `<li><div class="linha"><span>${nomeMes(m.mes)}</span><span class="num">${R(m.total)}</span></div><div class="trilho"><i style="width:${Math.max(m.total / max, 0) * 100}%"></i></div>
+      <span class="fraco">${[m.faturas ? `Faturas ${R(m.faturas)}` : "", m.contas ? `fora do cartão ${R(m.contas)}` : ""].filter(Boolean).join(", ")}</span></li>`).join("")}</ul>` : '<p class="fraco">Nenhuma fatura, parcela ou conta prevista.</p>'}
+    ${resto.length ? `<p class="fraco">Mais ${R(resto.reduce((t, m) => t + m.total, 0))} depois, até ${nomeMes(resto.at(-1).mes).toLowerCase()}.</p>` : ""}
+    ${c.semMes > 0 ? `<p class="fraco">Inclui ${R(c.semMes)} de cartão sem mês definido.</p>` : ""}</section>`;
+}
+function blocoEvolucao(ano) {
+  const opcoes = [...E.categorias.filter((c) => c.tipo === "despesa").map((c) => [c.id, c.nome]), ["nenhuma", "Sem categoria"]];
+  const cat = opcoes.some(([id]) => id === E.relatorio) ? E.relatorio : "", vs = gastosPorMes(E.lancamentos, ano, cat || null), max = Math.max(...vs, 1);
+  const cheios = vs.filter((v, i) => v > 0 && `${ano}-${String(i + 1).padStart(2, "0")}` < hoje().slice(0, 7)), media = cheios.length > 1 ? cheios.reduce((t, v) => t + v, 0) / cheios.length : 0;
+  const texto = (i) => `${MESES[i]}: ${R(vs[i])}${`${ano}-${String(i + 1).padStart(2, "0")}` > hoje().slice(0, 7) && vs[i] ? ", previsto" : ""}`, maior = vs.indexOf(Math.max(...vs));
+  return `<section class="folha grafico" id="g-evolucao"><header><h2>Gastos ao longo do ano</h2></header>
+    <label class="campo"><span>Categoria</span><select id="rel-categoria"><option value="">Todas</option>${opcoes.map(([id, n]) => `<option value="${id}" ${id === cat ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></label>
+    <p class="leitura" aria-live="polite">${vs[maior] > 0 ? `Maior mês, ${texto(maior).toLowerCase().replace("r$", "R$")}` : "Nenhum gasto nesta categoria."}</p>
+    ${media ? `<div class="legenda"><span><i class="traco-media"></i>Média ${R0(media)}</span></div>` : ""}
+    <div class="colunas"><div class="barras" aria-hidden="true">${vs.map((v) => `<span><i style="height:${v > 0 ? Math.max((v / max) * 100, 1) : 0}%"></i></span>`).join("")}</div>
+      ${media ? `<div class="media" style="bottom:${(media / max) * 100}%"></div>` : ""}<div class="alvos">${vs.map((_, i) => alvo(texto(i))).join("")}</div></div>
+    <div class="eixo" aria-hidden="true">${MESES.map((m) => `<span>${m.slice(0, 3)}</span>`).join("")}</div>
+    ${tabelaDe(["Mês", "Gasto"], vs.map((v, i) => [MESES[i], R(v)]).filter((_, i) => vs[i]))}</section>`;
+}
 function telaAno() {
   const ano = E.mes.slice(0, 4), ls = doMes(ano);
   const meses = MESES.map((nome, i) => {
@@ -359,18 +415,25 @@ function telaAno() {
     const { quantidade: n, entrou, saiu } = resumo(x, am);
     return { nome, am, n, entrou, saiu };
   });
-  if (!ls.length) return `${topoPeriodo()}<p class="vazio">Nenhum lançamento em ${ano}.</p>`;
+  const agora = ano === hoje().slice(0, 4) ? situacaoAtual() : "";
+  if (!ls.length) return `${topoPeriodo()}${agora}<p class="vazio">Nenhum lançamento em ${ano}.</p>`;
   const max = Math.max(...meses.flatMap((m) => [m.entrou, m.saiu]), 1), { entrou, saiu, saldo } = resumo(ls, ano);
-  const cats = [...new Set(despesas(ls).map((l) => l.categoria_id))].map((id) => ({ nome: nomeCategoria(id), total: soma(despesas(ls).filter((l) => l.categoria_id === id)) })).sort((a, b) => b.total - a.total);
+  const cats = [...new Set(despesas(ls).map((l) => l.categoria_id))].map((id) => ({ id: id ?? "nenhuma", nome: nomeCategoria(id), total: soma(despesas(ls).filter((l) => l.categoria_id === id)) })).sort((a, b) => b.total - a.total);
+  // Médias só com meses completos, para o mês atual não puxar o valor para baixo.
+  const frases = [], cheios = meses.filter((m) => m.am < hoje().slice(0, 7) && m.n), ate = `${+ano - 1}${hoje().slice(4)}`;
+  if (cheios.length > 1) frases.push(`Em média, entraram ${R0(cheios.reduce((t, m) => t + m.entrou, 0) / cheios.length)} e saíram ${R0(cheios.reduce((t, m) => t + m.saiu, 0) / cheios.length)} por mês.`);
+  const atual = ano === hoje().slice(0, 4), antes = soma(despesas(doMes(String(+ano - 1))).filter((l) => !atual || l.data <= ate)), agora2 = soma(despesas(ls).filter((l) => !atual || l.data <= hoje()));
+  if (antes > 0 && ano <= hoje().slice(0, 4) && Math.abs(agora2 - antes) >= 1) frases.push(`Você gastou ${R0(Math.abs(agora2 - antes))} ${agora2 > antes ? "a mais" : "a menos"} que em ${+ano - 1}${atual ? " até esta data" : ""}.`);
+  if (ls.some((l) => l.data > hoje())) frases.push("Inclui o que já está lançado com data futura.");
   const linha = (rot, e, s, t = "td") => `<tr><th scope="row">${rot}</th><${t}>${R0(e)}</${t}><${t}>${R0(s)}</${t}><${t} class="${e < s ? "alerta" : ""}">${R0(e - s)}</${t}></tr>`;
-  return `${topoPeriodo()}
-    <section class="saldo"><p>Resultado do ano</p><p class="valor ${saldo < 0 ? "alerta" : ""}">${R(saldo)}</p></section>
+  return `${topoPeriodo()}${agora}
+    <section class="saldo"><p>Resultado do ano</p><p class="valor ${saldo < 0 ? "alerta" : ""}">${R(saldo)}</p>${frases.length ? `<p class="frase">${frases.join(" ")}</p>` : ""}</section>
     <div class="grade"><section class="folha"><header><h2>Mês a mês</h2><div class="legenda"><span><i style="background:var(--receita)"></i>Entrou</span><span><i style="background:var(--despesa)"></i>Saiu</span></div></header>
       <div class="meses">${meses.map((m) => `<a href="#mes" data-acao="ir-mes" data-mes="${m.am}" title="${m.nome}: entrou ${R(m.entrou)}, saiu ${R(m.saiu)}" aria-label="${m.nome}: entrou ${R(m.entrou)}, saiu ${R(m.saiu)}"><span class="par"><i style="height:${Math.max(m.entrou / max, 0) * 100}%;background:var(--receita)"></i><i style="height:${Math.max(m.saiu / max, 0) * 100}%;background:var(--despesa)"></i></span><span class="rotulo">${m.nome.slice(0, 3)}</span></a>`).join("")}</div></section>
     <div class="grade duas"><section class="folha"><div class="rolagem"><table><thead><tr><th>Mês</th><th>Entrou</th><th>Saiu</th><th>Resultado</th></tr></thead>
       <tbody>${meses.filter((m) => m.n).map((m) => linha(`<a href="#mes" data-acao="ir-mes" data-mes="${m.am}">${m.nome}</a>`, m.entrou, m.saiu)).join("")}</tbody>
       <tfoot>${linha("Total", entrou, saiu)}</tfoot></table></div></section>
-    <section class="folha"><header><h2>Gastos por categoria</h2></header>${cats.length ? `<ul class="categorias">${cats.map((c) => `<li><div class="linha"><span>${esc(c.nome)}</span><span class="num">${R(c.total)}</span></div><div class="trilho"><i style="width:${cats[0].total > 0 ? Math.max(c.total / cats[0].total, 0) * 100 : 0}%"></i></div></li>`).join("")}</ul>` : '<p class="fraco">Nenhum gasto neste ano.</p>'}</section></div></div>`;
+    <section class="folha"><header><h2>Gastos por categoria</h2></header>${cats.length ? `<ul class="categorias">${cats.map((c) => `<li><button data-acao="ver-evolucao" data-id="${c.id}"><div class="linha"><span>${esc(c.nome)}</span><span class="num">${R(c.total)}</span></div><div class="trilho"><i style="width:${cats[0].total > 0 ? Math.max(c.total / cats[0].total, 0) * 100 : 0}%"></i></div><span class="fraco">${saiu > 0 && c.total > 0 ? `${Math.round((c.total / saiu) * 100)}% dos gastos` : ""}</span></button></li>`).join("")}</ul>` : '<p class="fraco">Nenhum gasto neste ano.</p>'}</section></div>${blocoEvolucao(ano)}</div>`;
 }
 
 function telaAjustes() {
@@ -994,6 +1057,7 @@ app.addEventListener("click", async (ev) => {
   if (acao === "ir-mes") { E.mes = el.dataset.mes; E.dia = null; }
   if (acao === "ver-categoria") E.filtro = { busca: "", tipo: "despesa", categoria: id };
   if (acao === "limpar") { E.filtro = { busca: "", tipo: "", categoria: "" }; desenhar(); }
+  if (acao === "ver-evolucao") { E.relatorio = id; desenhar(); document.getElementById("g-evolucao").scrollIntoView({ block: "center" }); document.getElementById("rel-categoria").focus({ preventScroll: true }); }
   if (acao === "exportar") exportar();
   if (acao === "sair") executar(el, () => ok(sb.auth.signOut({ scope: "local" })));
   if (acao === "apagar-categoria") excluirItem("categorias", E.categorias.find((c) => c.id === id));
@@ -1015,6 +1079,10 @@ app.addEventListener("click", async (ev) => {
   if (acao === "backup") executar(el, baixarBackup);
   if (acao === "restaurar") document.getElementById("arquivo-backup").click();
 });
+for (const evento of ["pointerover", "focusin", "click"]) app.addEventListener(evento, (ev) => {
+  const el = ev.target.closest?.("[data-leitura]");
+  if (el) el.closest(".grafico").querySelector(".leitura").textContent = el.dataset.leitura;
+});
 app.addEventListener("change", async (ev) => {
   if (ev.target.name === "tema") {
     if (ev.target.value) { document.documentElement.dataset.tema = ev.target.value; localStorage.setItem("financeiro.tema", ev.target.value); }
@@ -1025,6 +1093,12 @@ app.addEventListener("change", async (ev) => {
     const arquivo = ev.target.files[0];
     ev.target.value = "";
     if (arquivo) executar(null, () => restaurarBackup(arquivo));
+    return;
+  }
+  if (ev.target.id === "rel-categoria") {
+    E.relatorio = ev.target.value;
+    const y = scrollY;
+    desenhar(); scrollTo(0, y); document.getElementById("rel-categoria").focus({ preventScroll: true });
     return;
   }
   const { muda, id } = ev.target.dataset;

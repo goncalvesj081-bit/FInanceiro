@@ -146,6 +146,21 @@ a.botao { display: inline-grid; place-items: center; color: inherit; text-decora
 .meses .par { display: flex; align-items: flex-end; justify-content: center; gap: 2px; border-bottom: 1px solid var(--linha); }
 .meses .par i { width: 34%; max-width: 20px; border-radius: 4px 4px 0 0; }
 .meses .rotulo { padding: 5px 0; }
+.categorias button { display: block; width: calc(100% + 16px); padding: 8px; margin: 0 -8px; border: 0; border-radius: 10px; background: none; text-align: left; } .categorias button:hover { background: var(--marca-suave); }
+/* Relatórios */
+.hoje-relatorio { margin-bottom: 24px; } .hoje-relatorio > h2 { padding: 4px 4px 0; } .grade > .grafico + .grade { margin-top: 0; }
+.indicadores { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 18px 24px; padding: 8px 4px 24px; }
+.indicador { display: grid; align-content: start; color: inherit; text-decoration: none; font-size: .9375rem; border-radius: 8px; } .indicador b { font-size: 1.5rem; font-weight: 650; letter-spacing: -.02em; } .indicador:hover b { color: var(--marca); }
+.leitura { margin: 4px 0 8px; font-size: 1.0625rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.grafico .campo { max-width: 280px; margin-bottom: 14px; } .grafico .em-tabela { margin-top: 8px; }
+.curva { margin-top: 18px; } .curva .area { position: relative; height: 160px; } .curva svg { width: 100%; height: 100%; overflow: visible; }
+.curva svg * { fill: none; vector-effect: non-scaling-stroke; } .curva line { stroke: var(--tinta-2); stroke-opacity: .5; stroke-width: 1; } .curva polyline { stroke: var(--marca); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; } .curva polyline.previsto { stroke-dasharray: 5 5; }
+.ponto { position: absolute; width: 10px; height: 10px; margin: -5px; border-radius: 50%; background: var(--marca); box-shadow: 0 0 0 2px var(--folha); } .ponto.previsto { background: var(--folha); border: 2px solid var(--marca); }
+.curva .eixo { margin-top: 12px; }
+.legenda .traco-media { width: 18px; height: 0; border-radius: 0; border-top: 1.5px dashed var(--tinta-2); } .legenda .traco-zero { width: 18px; height: 1px; background: var(--tinta-2); opacity: .5; } .legenda .traco-real, .legenda .traco-previsto { width: 18px; height: 0; border-radius: 0; border-top: 2px solid var(--marca); } .legenda .traco-previsto { border-top-style: dashed; }
+.alvos { position: absolute; inset: -8px 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); } .alvos button { padding: 0; border: 0; border-radius: 6px; background: none; } .alvos button:hover, .alvos button:focus { background: color-mix(in srgb, var(--marca) 12%, transparent); }
+.colunas { position: relative; height: 150px; margin-top: 22px; border-bottom: 1px solid var(--linha); } .barras { height: 100%; display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); }
+.barras span { display: flex; align-items: flex-end; justify-content: center; } .barras i { width: 60%; max-width: 24px; border-radius: 4px 4px 0 0; background: var(--despesa); }
 .rolagem { overflow-x: auto; margin: 0 -20px; padding: 0 20px; }
 table { width: 100%; border-collapse: collapse; font-size: clamp(.8125rem, 3.7vw, 1rem); }
 th, td { padding: 10px 0 10px 8px; text-align: right; border-top: 1px solid var(--linha); font-variant-numeric: tabular-nums; white-space: nowrap; font-weight: 400; }
