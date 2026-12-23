@@ -44,6 +44,7 @@ Situação em 22/12/2026.
 - Saldo de cada conta e o total disponível hoje, a partir de um saldo que você informa.
 - Caixinhas separadas do dinheiro da conta, com guardar e resgatar. Nada disso conta como despesa.
 - Atualização do saldo da caixinha, com histórico de quanto rendeu em cada período. O rendimento não entra nas receitas do mês.
+- Meta por caixinha, com valor e prazo opcional: quanto falta, quanto guardar por mês, em que mês chega no ritmo atual e a evolução ao longo do tempo.
 - Cartão com dia de fechamento, dia de vencimento e limite.
 - Fatura atual, limite usado e parcelas de compras anteriores ao app, copiados do banco.
 - Cada compra no cartão entra na fatura certa, e dá para mover para outra.
@@ -78,7 +79,7 @@ Situação em 22/12/2026.
 | --- | --- |
 | `lancamentos` | Despesas e receitas: data, valor, descrição, categoria, conta, parcela e fatura |
 | `categorias` | Nome e tipo |
-| `contas` | Contas e cartões, com saldo inicial, limite, fechamento e vencimento |
+| `contas` | Contas, cartões e caixinhas, com saldo inicial, limite, fechamento, vencimento e meta |
 | `transferencias` | Transferências entre contas e pagamentos de fatura |
 | `rendimentos` | Quanto cada caixinha rendeu entre uma atualização e outra |
 | `orcamentos` | Quanto se planeja gastar, no total ou por categoria. Vale do mês em diante, até o próximo valor |
@@ -93,7 +94,7 @@ A lista de arquivos e as instruções para mexer no código estão no [README](R
 
 ## O que já foi testado
 
-- Cadastro de lançamentos, parcelas, edição, exclusão, busca, orçamento, projeção, relatórios, importação, CSV, backup, cartões, faturas e pagamentos, com uma imitação do Supabase e da planilha.
+- Cadastro de lançamentos, parcelas, edição, exclusão, busca, orçamento, projeção, relatórios, metas, importação, CSV, backup, cartões, faturas e pagamentos, com uma imitação do Supabase e da planilha.
 - Telas no celular e no computador, nos temas claro e escuro.
 - Proteção entre usuários, no banco de verdade.
 
@@ -109,7 +110,7 @@ A lista de arquivos e as instruções para mexer no código estão no [README](R
 
 - Uso sem internet
 - Gravação na planilha do Google junto com o Supabase
-- Metas e alertas inteligentes
+- Alertas inteligentes
 - Juros, multa ou crédito passados automaticamente de uma fatura para outra
 - Repetição sem data para acabar
 - Editar várias parcelas de uma vez

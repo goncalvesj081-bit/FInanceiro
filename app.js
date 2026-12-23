@@ -3,8 +3,8 @@ import {
   resumo, porDia as gastoPorDia, comparar, saldoConta, extratoCaixinha, datasDaFatura, faturaDe, inicioDoCiclo, marcarFaturas,
   fatura, faturasDoCartao, limiteDisponivel, limiteUsado, faturasAjustaveis, ajustarComBanco, planejarRestauracao,
   planejado, orcamentoDoMes, gravarOrcamento, mediaPorCategoria, projetar,
-  historicoSaldo, compromissos, gastosPorMes,
-} from "./calculos.js?v=9";
+  historicoSaldo, progressoMeta, compromissos, gastosPorMes,
+} from "./calculos.js?v=10";
 
 // Chave pública: quem protege os dados são as regras por usuário no banco (RLS).
 const SUPABASE_URL = "https://vsbwjxleruixyfsrbjmq.supabase.co";
@@ -135,7 +135,7 @@ async function carregar() {
   E.transferencias = ts;
   E.rendimentos = rs;
   E.orcamentos = orcs;
-  E.contas = contas.map((c) => ({ ...c, saldo_inicial: Number(c.saldo_inicial), limite: c.limite == null ? null : Number(c.limite) })).sort(porNome);
+  E.contas = contas.map((c) => ({ ...c, saldo_inicial: Number(c.saldo_inicial), limite: c.limite == null ? null : Number(c.limite), meta_valor: c.meta_valor == null ? null : Number(c.meta_valor) })).sort(porNome);
 }
 async function recarregar() { await carregar(); desenhar(); }
 
@@ -372,19 +372,23 @@ function situacaoAtual() {
 function blocoSaldo() {
   const passado = historicoSaldo(E, hoje()), futuro = projetar(E, hoje())?.meses ?? [];
   const pontos = [...passado.map((x) => ({ ...x, real: true })), ...futuro.map((m) => ({ data: fimDoMes(m.mes), saldo: m.final })).filter((x) => x.data > hoje())];
+  return graficoSaldo("g-saldo", "Saldo na conta", '<a class="link" href="#projecao">Projeção</a>', pontos);
+}
+// Linha do saldo: cheia até hoje, tracejada no que é previsto. `meta` desenha uma referência.
+function graficoSaldo(id, titulo, link, pontos, meta = null) {
   if (pontos.length < 2) return "";
-  const vs = pontos.map((x) => x.saldo), topo = Math.max(...vs, 0), base = Math.min(...vs, 0), faixa = (topo - base) || 1;
-  const x = (i) => ((i + .5) / pontos.length) * 100, y = (v) => ((topo - v) / faixa) * 100, n = passado.length;
+  const vs = pontos.map((x) => x.saldo), topo = Math.max(...vs, meta ?? 0, 0), base = Math.min(...vs, 0), faixa = (topo - base) || 1;
+  const x = (i) => ((i + .5) / pontos.length) * 100, y = (v) => ((topo - v) / faixa) * 100, n = pontos.filter((p) => p.real).length, previsto = n < pontos.length;
   const linha = (de, ate) => pontos.map((p, i) => [i, p]).slice(de, ate).map(([i, p]) => `${x(i)},${y(p.saldo)}`).join(" ");
   const nome = (p) => p.data === hoje() ? "Hoje" : mesCurto(p.data), texto = (p) => `${p.data === hoje() ? "Hoje" : `Fim de ${MESES[+p.data.slice(5, 7) - 1].toLowerCase()}`}: ${R(p.saldo)}${p.real ? "" : ", previsto"}`;
-  return `<section class="folha grafico" id="g-saldo"><header><h2>Saldo na conta</h2><a class="link" href="#projecao">Projeção</a></header>
+  return `<section class="folha grafico" id="${id}"><header><h2>${titulo}</h2>${link}</header>
     <p class="leitura" aria-live="polite">${esc(texto(pontos[n - 1]))}</p>
-    <div class="legenda">${n > 1 ? '<span><i class="traco-real"></i>Até hoje</span>' : ""}<span><i class="traco-previsto"></i>Previsto</span><span><i class="traco-zero"></i>R$ 0</span></div>
-    <div class="curva"><div class="area"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><line x1="0" x2="100" y1="${y(0)}" y2="${y(0)}"/>${n > 1 ? `<polyline points="${linha(0, n)}"/>` : ""}<polyline class="previsto" points="${linha(n - 1, pontos.length)}"/></svg>
+    <div class="legenda">${previsto ? `${n > 1 ? '<span><i class="traco-real"></i>Até hoje</span>' : ""}<span><i class="traco-previsto"></i>Previsto</span>` : ""}${meta ? `<span><i class="traco-media"></i>Meta ${R0(meta)}</span>` : ""}<span><i class="traco-zero"></i>R$ 0</span></div>
+    <div class="curva"><div class="area">${meta ? `<div class="media" style="top:${y(meta)}%"></div>` : ""}<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><line x1="0" x2="100" y1="${y(0)}" y2="${y(0)}"/>${n > 1 ? `<polyline points="${linha(0, n)}"/>` : ""}${previsto ? `<polyline class="previsto" points="${linha(n - 1, pontos.length)}"/>` : ""}</svg>
       ${pontos.map((p, i) => `<i class="ponto ${p.real ? "" : "previsto"}" style="left:${x(i)}%;top:${y(p.saldo)}%"></i>`).join("")}
       <div class="alvos">${pontos.map((p) => alvo(texto(p))).join("")}</div></div>
       <div class="eixo" aria-hidden="true">${pontos.map((p) => `<span class="${p.data === hoje() ? "hoje" : ""}">${nome(p)}</span>`).join("")}</div></div>
-    ${tabelaDe(["Quando", "Saldo", ""], pontos.map((p) => [p.data === hoje() ? "Hoje" : dataCurta(p.data), R(p.saldo), p.real ? "" : "previsto"]))}</section>`;
+    ${tabelaDe(["Quando", "Saldo", ...(previsto ? [""] : [])], pontos.map((p) => [p.data === hoje() ? "Hoje" : dataCurta(p.data), R(p.saldo), ...(previsto ? [p.real ? "" : "previsto"] : [])]))}</section>`;
 }
 function blocoCompromissos(c) {
   const vista = c.meses.slice(0, 8), resto = c.meses.slice(8), max = Math.max(...vista.map((m) => m.total), 1);
@@ -489,7 +493,7 @@ function telaContas() {
       <section class="folha"><header><h2>Contas</h2><button class="link" data-acao="nova-conta" data-tipo="conta">Nova conta</button></header>
         ${contas.length ? lista(contas) : '<p class="fraco">Cadastre a conta onde seu dinheiro fica e informe o saldo de hoje.</p>'}</section>
       <section class="folha"><header><h2>Caixinhas</h2><button class="link" data-acao="nova-conta" data-tipo="caixinha">Nova caixinha</button></header>
-        ${potes.length ? `<ul class="lista">${potes.map(itemCaixinha).join("")}</ul>` : '<p class="fraco">Dinheiro guardado para um objetivo. Fica separado do que está na conta.</p>'}
+        ${potes.length ? `<ul class="lista">${potes.map(itemCaixinha).join("")}</ul>` : '<p class="fraco">Dinheiro guardado para um objetivo. Fica separado do que está na conta, e dá para definir uma meta com valor e prazo.</p>'}
         ${potes.length ? `<div class="acoes"><button class="botao principal" data-acao="atualizar-saldo">Atualizar saldo</button>${contas.length ? '<button class="botao" data-acao="transferir" data-modo="guardar">Guardar</button><button class="botao" data-acao="transferir" data-modo="resgatar">Resgatar</button>' : ""}</div>` : ""}</section>
       <section class="folha"><header><h2>Transferências e pagamentos</h2>${correntes().length > 1 ? '<button class="link" data-acao="transferir">Transferir</button>' : ""}</header>
         ${ts.length ? `<ul class="lista">${ts.map(itemTransferencia).join("")}</ul>` : '<p class="fraco">Mover dinheiro entre contas ou pagar uma fatura não conta como despesa.</p>'}</section>
@@ -546,10 +550,30 @@ function telaProjecao() {
         ${m.eventos.length ? `<ul class="lista">${m.eventos.map(evento).join("")}</ul>` : '<p class="fraco">Nada previsto. Lance salário, contas e parcelas com a data em que vão acontecer.</p>'}</section></div>`;
 }
 const comSinal = (v) => `${v < 0 ? "−" : "+"} ${R(Math.abs(v))}`;
+const metaDe = (c) => progressoMeta(c, extratoCaixinha(c, E.transferencias, E.rendimentos), saldoDe(c), hoje());
+const prazoCurto = (d) => `${mesCurto(d).toLowerCase()}/${d.slice(0, 4)}`;
+function blocoMeta(c) {
+  const m = c.meta_valor ? metaDe(c) : null;
+  if (!m) return `<section class="folha" id="meta"><header><h2>Meta</h2><button class="link" data-acao="editar-conta" data-id="${c.id}" data-foco="meta">Definir</button></header><p class="fraco">Escolha quanto quer juntar e, se quiser, até quando. O app calcula quanto guardar por mês.</p></section>`;
+  const frases = [];
+  if (m.concluida) frases.push("<strong>Meta alcançada.</strong> Dá para definir uma nova em Editar.");
+  else {
+    if (m.vencida) frases.push(`<span class="alerta">O prazo era ${dataCurta(m.prazo)}.</span> Escolha uma nova data em Editar.`);
+    if (m.porMes) frases.push(`Guarde <strong>${R(m.porMes)} por mês</strong> para chegar lá até ${dataCurta(m.prazo)}.`);
+    if (m.previsao) frases.push(`No seu ritmo, de ${R(m.ritmo)} por mês, a meta chega em ${nomeMes(m.previsao).toLowerCase()}${m.prazo && !m.vencida ? (m.previsao > m.prazo.slice(0, 7) ? ", depois do prazo" : ", dentro do prazo") : ""}.`);
+    else if (m.ritmo != null) frases.push("Esta caixinha não está crescendo, então não dá para prever quando a meta chega.");
+    else frases.push("Depois de 30 dias de histórico, o app também mostra quando a meta chega no seu ritmo.");
+  }
+  return `<section class="folha" id="meta"><header><h2>Meta de ${R(m.meta)}</h2><button class="link" data-acao="editar-conta" data-id="${c.id}" data-foco="meta">Editar</button></header>
+    <div class="linha"><span>${m.porcento}% concluído</span><span class="num">${m.concluida ? "" : `Faltam ${R(m.falta)}`}</span></div>
+    <div class="trilho"><i style="width:${m.porcento}%"></i></div><p>${frases.join(" ")}</p></section>`;
+}
 function itemCaixinha({ c, saldo }) {
   if (saldo == null) return `<li><button class="item" data-acao="editar-conta" data-id="${c.id}"><span><b>${esc(c.nome)}</b><span class="fraco">Toque para informar o saldo</span></span></button></li>`;
   const mes = soma(E.rendimentos.filter((r) => r.conta_id === c.id && r.data.startsWith(hoje().slice(0, 7))));
-  return `<li><a class="item" href="#caixinha/${c.id}"><span><b>${esc(c.nome)}</b><span class="fraco">${mes ? `${comSinal(mes)} de rendimento este mês` : "Ver histórico"}</span></span><span class="num">${R(saldo)}</span></a></li>`;
+  const m = c.meta_valor ? metaDe(c) : null;
+  const meta = m ? `<span class="trilho"><i style="width:${m.porcento}%"></i></span><span class="fraco">${m.concluida ? "Meta alcançada" : `${m.porcento}% de ${R0(m.meta)}${m.vencida ? ", prazo vencido" : m.prazo ? `, até ${prazoCurto(m.prazo)}` : ""}`}</span>` : "";
+  return `<li><a class="item item-caixinha" href="#caixinha/${c.id}"><span><b>${esc(c.nome)}</b><span class="fraco">${mes ? `${comSinal(mes)} de rendimento este mês` : "Ver histórico"}</span>${meta}</span><span class="num">${R(saldo)}</span></a></li>`;
 }
 function telaCaixinha() {
   const c = conta(partes()[1]), extrato = extratoCaixinha(c, E.transferencias, E.rendimentos);
@@ -562,7 +586,8 @@ function telaCaixinha() {
     <section class="saldo"><p>Guardado</p><p class="valor">${R(saldoDe(c))}</p>
       <dl class="separado"><div><dt>Rendeu este mês</dt><dd class="num">${R(rendeu(hoje().slice(0, 7)))}</dd></div><div><dt>Este ano</dt><dd class="num">${R(rendeu(hoje().slice(0, 4)))}</dd></div><div><dt>Desde ${dataCurta(c.acompanhar_desde)}</dt><dd class="num" id="rendeu-total">${R(rendeu(""))}</dd></div></dl>
       <div class="acoes"><button class="botao principal" data-acao="atualizar-saldo" data-id="${c.id}">Atualizar saldo</button>${correntes().length ? `<button class="botao" data-acao="transferir" data-modo="guardar" data-id="${c.id}">Guardar</button><button class="botao" data-acao="transferir" data-modo="resgatar" data-id="${c.id}">Resgatar</button>` : ""}<button class="botao" data-acao="editar-conta" data-id="${c.id}">Editar</button></div></section>
-    <section class="folha"><header><h2>Histórico</h2></header>${extrato.length ? `<ul class="lista">${extrato.map(item).join("")}</ul>` : `<p class="fraco">Quando render, toque em Atualizar saldo e digite o valor que o banco mostra. O app calcula quanto rendeu desde ${dataCurta(c.acompanhar_desde)}.</p>`}</section>`;
+    <div class="grade duas"><div class="grade">${blocoMeta(c)}${graficoSaldo("g-caixinha", "Evolução", "", historicoSaldo({ ...E, contas: [c] }, hoje(), 11, "caixinha").map((x) => ({ ...x, real: true })), c.meta_valor)}</div>
+    <section class="folha"><header><h2>Histórico</h2></header>${extrato.length ? `<ul class="lista">${extrato.map(item).join("")}</ul>` : `<p class="fraco">Quando render, toque em Atualizar saldo e digite o valor que o banco mostra. O app calcula quanto rendeu desde ${dataCurta(c.acompanhar_desde)}.</p>`}</section></div>`;
 }
 function itemTransferencia(t) {
   const de = t.de_conta_id ? nomeConta(t.de_conta_id) : "conta não informada";
@@ -757,7 +782,7 @@ function formularioOrcamento() {
     }).then((deu) => { if (deu) { dialogo.close(); avisar("Orçamento salvo."); } });
   });
 }
-function formularioConta(c = null, tipoNovo = "conta") {
+function formularioConta(c = null, tipoNovo = "conta", foco = "") {
   const cartaoAntigo = c?.tipo === "cartao", ini = c ?? { tipo: tipoNovo, nome: "", saldo_inicial: 0 };
   const dias = (sel) => `<option value="">Dia</option>${Array.from({ length: 31 }, (_, i) => `<option ${i + 1 === sel ? "selected" : ""}>${i + 1}</option>`).join("")}`;
   abrirDialogo(`<form><header><h2 id="dialogo-titulo">${c ? `Editar ${esc(c.nome)}` : { cartao: "Novo cartão", caixinha: "Nova caixinha", conta: "Nova conta" }[tipoNovo]}</h2><button type="button" class="icone" data-fechar aria-label="Fechar">${svg("fechar")}</button></header>
@@ -769,6 +794,9 @@ function formularioConta(c = null, tipoNovo = "conta") {
     <div class="dupla" data-inicio><label class="campo"><span>Acompanhar desde</span><input name="desde" type="date" value="${c?.acompanhar_desde ?? hoje()}"></label>
       <label class="campo" data-so-conta><span>Saldo nesse dia</span><input name="saldo" inputmode="decimal" placeholder="0,00" value="${c?.acompanhar_desde && !cartaoAntigo ? editavel(ini.saldo_inicial) : ""}"></label></div>
     <p class="fraco" data-ajuda></p>
+    <fieldset data-so-caixinha><legend>Meta, se quiser</legend>
+      <div class="dupla"><label class="campo"><span>Quanto quer juntar</span><input name="meta" inputmode="decimal" autocomplete="off" placeholder="Sem meta" value="${editavel(c?.meta_valor)}"></label>
+        <label class="campo"><span>Até quando (opcional)</span><input name="prazo" type="date" value="${c?.meta_prazo ?? ""}"></label></div></fieldset>
     <fieldset data-banco hidden><legend>Como está no app do banco</legend>
       <p class="fraco">Copie os valores que o banco mostra. O app desconta o que você já lançou, então nada conta duas vezes.</p>
       <div class="dupla" data-atuais></div>
@@ -807,7 +835,7 @@ function formularioConta(c = null, tipoNovo = "conta") {
     const pote = f.tipo.value === "caixinha", k = f.tipo.value === "cartao", pronto = k && f.fecha.value && f.vence.value;
     f.querySelectorAll("[data-cartao]").forEach((x) => { x.hidden = !k; });
     f.querySelector("[data-so-conta]").hidden = k;
-    f.querySelector("[data-so-caixinha]").hidden = !pote;
+    f.querySelectorAll("[data-so-caixinha]").forEach((x) => { x.hidden = !pote; });
     f.querySelector("[data-inicio]").hidden = pote;
     f.fecha.required = f.vence.required = f.desde.required = k;
     const inicio = k && f.fecha.value ? inicioDoCiclo({ dia_fechamento: +f.fecha.value }, hoje()) : null;
@@ -833,6 +861,7 @@ function formularioConta(c = null, tipoNovo = "conta") {
     if (ev.target.name === "usado") mexeuUsado = true;
     ajustar();
   });
+  if (foco) { f[foco].focus(); f[foco].scrollIntoView({ block: "center" }); }
   f.querySelector("#excluir-conta")?.addEventListener("click", () => excluirItem("contas", c));
   f.addEventListener("submit", (ev) => {
     ev.preventDefault();
@@ -840,6 +869,10 @@ function formularioConta(c = null, tipoNovo = "conta") {
     const invalido = (campo, texto = "Digite um valor como 1.250,00, ou deixe vazio.") => { const d = campo.closest("details"); if (d) d.open = true; campo.setCustomValidity(texto); campo.reportValidity(); };
     const pote = f.tipo.value === "caixinha";
     if (pote && !zero(f.guardado.value) && !lerValor(f.guardado.value)) return invalido(f.guardado);
+    const meta = pote && !zero(f.meta.value) ? lerValor(f.meta.value) : null, prazo = pote ? f.prazo.value || null : null;
+    if (pote && !zero(f.meta.value) && !meta) return invalido(f.meta);
+    if (prazo && !meta) return invalido(f.meta, "Informe quanto quer juntar até essa data.");
+    if (prazo && prazo <= hoje() && prazo !== c?.meta_prazo) return invalido(f.prazo, "Escolha uma data futura.");
     if (!k && !pote && texto && !/^[-−]?0*([.,]0*)?$/.test(texto) && !numero) return invalido(f.saldo);
     if (k && f.limite.value.trim() && !lerValor(f.limite.value)) return invalido(f.limite);
     let divida = { faturas_iniciais: {}, saldo_inicial: 0 };
@@ -852,7 +885,7 @@ function formularioConta(c = null, tipoNovo = "conta") {
     }
     const campos = {
       faturas_iniciais: divida.faturas_iniciais, tipo: f.tipo.value, nome: f.nome.value.trim(), acompanhar_desde: k || texto ? f.desde.value || null : null, saldo_inicial: k ? divida.saldo_inicial : (negativo ? -1 : 1) * (numero ?? 0) || 0,
-      limite: k ? lerValor(f.limite.value) : null, dia_fechamento: k ? +f.fecha.value : null, dia_vencimento: k ? +f.vence.value : null,
+      limite: k ? lerValor(f.limite.value) : null, dia_fechamento: k ? +f.fecha.value : null, dia_vencimento: k ? +f.vence.value : null, meta_valor: meta, meta_prazo: prazo,
     };
     if (pote) {
       // Guarda o ponto de partida que faz o saldo de hoje bater com o valor informado.
@@ -1062,7 +1095,7 @@ app.addEventListener("click", async (ev) => {
   if (acao === "sair") executar(el, () => ok(sb.auth.signOut({ scope: "local" })));
   if (acao === "apagar-categoria") excluirItem("categorias", E.categorias.find((c) => c.id === id));
   if (acao === "nova-conta") formularioConta(null, el.dataset.tipo);
-  if (acao === "editar-conta") formularioConta(conta(id));
+  if (acao === "editar-conta") formularioConta(conta(id), "conta", el.dataset.foco);
   if (acao === "transferir") formularioTransferencia(null, el.dataset.modo, id);
   if (acao === "atualizar-saldo") formularioRendimento(id);
   if (acao === "pagar") { const c = conta(partes()[1]); formularioTransferencia({ cartao: c, ...fatura(c, partes()[2] ?? faturaDe(c, hoje()), E.lancamentos, E.transferencias, hoje()) }); }

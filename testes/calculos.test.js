@@ -110,6 +110,17 @@ test("gastos por mês filtram a categoria e descontam estorno", () => {
   const ls = [{ tipo: "despesa", data: "2026-01-02", valor: 10, categoria_id: "a" }, { tipo: "despesa", data: "2026-01-09", valor: -4, categoria_id: "a" }, { tipo: "despesa", data: "2026-03-09", valor: 7, categoria_id: null }, { tipo: "receita", data: "2026-01-02", valor: 99, categoria_id: null }];
   deepEqual([c.gastosPorMes(ls, "2026")[0], c.gastosPorMes(ls, "2026", "a")[2], c.gastosPorMes(ls, "2026", "nenhuma")[2]], [6, 0, 7]);
 });
+test("meta: quanto falta, quanto por mês e quando chega no ritmo", () => {
+  const k = { id: "p", saldo_inicial: 100, acompanhar_desde: "2026-09-22", meta_valor: 1000, meta_prazo: "2027-06-30" }, hoje = "2026-12-22";
+  const r = c.progressoMeta(k, [{ data: "2026-10-01", efeito: 290 }, { data: "2026-11-01", efeito: 9 }, { data: "2027-02-01", efeito: 500 }], 399, hoje);
+  deepEqual([r.falta, r.porcento, r.porMes, r.ritmo, r.previsao, r.vencida], [601, 39, 100.17, 100.01, "2027-07", false]);
+  deepEqual([c.progressoMeta({ ...k, meta_prazo: "2026-12-30" }, [], 400, hoje).porMes, c.progressoMeta({ ...k, meta_prazo: "2026-12-01" }, [], 400, hoje).vencida], [600, true]);
+  deepEqual((({ concluida, porcento, porMes, previsao }) => [concluida, porcento, porMes, previsao])(c.progressoMeta(k, [], 1200, hoje)), [true, 100, null, null]);
+  equal(c.progressoMeta({ ...k, acompanhar_desde: "2026-12-10" }, [], 100, hoje).ritmo, null);
+  equal(c.progressoMeta(k, [{ data: "2026-10-01", efeito: -50 }], 50, hoje).previsao, null);
+  equal(c.progressoMeta(k, [], 999.99, hoje).porcento, 99);
+  equal(c.progressoMeta({ ...k, meta_valor: null }, [], 5, hoje), null);
+});
 test("em que fatura a compra entra", () => {
   const casos = [
     [25, 5, "2026-12-24", "2027-01"], [25, 5, "2026-12-25", "2027-02"], [25, 5, "2026-12-26", "2027-02"],

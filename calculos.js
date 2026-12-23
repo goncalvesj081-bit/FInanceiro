@@ -178,6 +178,24 @@ export function extratoCaixinha(conta, transferencias, rendimentos) {
   }).reverse();
 }
 
+// Quanto falta para a meta, quanto guardar por mês para chegar no prazo e quando ela é
+// alcançada no ritmo atual. O ritmo só existe depois de 30 dias de histórico.
+export function progressoMeta(caixinha, extrato, saldo, hoje) {
+  const meta = caixinha.meta_valor;
+  if (!meta || saldo == null) return null;
+  const falta = Math.max(arredondar(meta - saldo), 0), prazo = caixinha.meta_prazo ?? null, numero = (d) => +d.slice(0, 4) * 12 + +d.slice(5, 7);
+  const r = { meta, prazo, falta, porcento: Math.min(Math.max(Math.floor((saldo / meta) * 100), 0), 100), concluida: falta === 0, vencida: falta > 0 && prazo != null && prazo < hoje, porMes: null, ritmo: null, previsao: null };
+  if (r.concluida) return r;
+  if (prazo && !r.vencida) r.porMes = Math.ceil(arredondar(falta / Math.max(numero(prazo) - numero(hoje), 1)) * 100) / 100;
+  const dias = (Date.parse(hoje) - Date.parse(caixinha.acompanhar_desde)) / 864e5;
+  if (dias >= 30) {
+    r.ritmo = arredondar(extrato.filter((x) => x.data <= hoje).reduce((t, x) => t + x.efeito, 0) / (dias / 30.4375));
+    const meses = r.ritmo > 0 ? Math.ceil(falta / r.ritmo) : Infinity;
+    if (meses <= 600) r.previsao = somarMesAno(hoje.slice(0, 7), meses);
+  }
+  return r;
+}
+
 /* ---------- Cartões e faturas ----------
    A fatura é identificada pelo mês em que vence ("AAAA-MM"). Ela não é gravada:
    é a soma das compras marcadas com aquele mês. Pagamento é transferência, nunca despesa. */
@@ -304,8 +322,8 @@ export function projetar({ contas, lancamentos, transferencias, rendimentos = []
 /* ---------- Relatórios ---------- */
 // Saldo somado das contas no fim de cada mês e hoje. Começa só quando todas as contas já
 // têm saldo: antes disso, uma conta entrando pareceria dinheiro ganho.
-export function historicoSaldo({ contas, lancamentos, transferencias, rendimentos = [] }, hoje, quantos = 6) {
-  const minhas = contas.filter((c) => c.tipo === "conta" && c.acompanhar_desde);
+export function historicoSaldo({ contas, lancamentos, transferencias, rendimentos = [] }, hoje, quantos = 6, tipo = "conta") {
+  const minhas = contas.filter((c) => c.tipo === tipo && c.acompanhar_desde);
   if (!minhas.length) return [];
   const inicio = minhas.map((c) => c.acompanhar_desde).sort().at(-1), atual = hoje.slice(0, 7);
   const datas = Array.from({ length: quantos }, (_, i) => diaNoMes(somarMesAno(atual, i - quantos), 31)).filter((d) => d >= inicio);

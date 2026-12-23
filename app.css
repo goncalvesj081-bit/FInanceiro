@@ -147,6 +147,8 @@ a.botao { display: inline-grid; place-items: center; color: inherit; text-decora
 .meses .par i { width: 34%; max-width: 20px; border-radius: 4px 4px 0 0; }
 .meses .rotulo { padding: 5px 0; }
 .categorias button { display: block; width: calc(100% + 16px); padding: 8px; margin: 0 -8px; border: 0; border-radius: 10px; background: none; text-align: left; } .categorias button:hover { background: var(--marca-suave); }
+.item-caixinha > span:first-child { flex: 1; } .item-caixinha .trilho { max-width: 320px; } .item-caixinha .fraco { display: block; }
+#meta p { margin-top: 10px; } #meta header + .linha { margin-top: 0; }
 /* Relatórios */
 .hoje-relatorio { margin-bottom: 24px; } .hoje-relatorio > h2 { padding: 4px 4px 0; } .grade > .grafico + .grade { margin-top: 0; }
 .indicadores { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 18px 24px; padding: 8px 4px 24px; }
