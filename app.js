@@ -4,7 +4,7 @@ import {
   fatura, faturasDoCartao, limiteDisponivel, limiteUsado, faturasAjustaveis, ajustarComBanco, planejarRestauracao,
   planejado, orcamentoDoMes, gravarOrcamento, mediaPorCategoria, projetar,
   recorrentes, mudancas, destaques, historicoSaldo, progressoMeta, compromissos, gastosPorMes,
-} from "./calculos.js?v=11";
+} from "./calculos.js?v=12";
 
 // Chave pública: quem protege os dados são as regras por usuário no banco (RLS).
 const SUPABASE_URL = "https://vsbwjxleruixyfsrbjmq.supabase.co";
@@ -47,7 +47,8 @@ const conta = (id) => E.contas.find((c) => c.id === id);
 const cartoes = () => E.contas.filter((c) => c.tipo === "cartao");
 const correntes = () => E.contas.filter((c) => c.tipo === "conta");
 const caixinhas = () => E.contas.filter((c) => c.tipo === "caixinha");
-const saldoDe = (c, ate = hoje()) => saldoConta(c, E.lancamentos, E.transferencias, ate, E.rendimentos);
+// Início no futuro é o mesmo que saldo não informado: somaria zero e esconderia o que já entrou.
+const saldoDe = (c, ate = hoje()) => c.acompanhar_desde > hoje() ? null : saldoConta(c, E.lancamentos, E.transferencias, ate, E.rendimentos);
 const fimDoMes = (am) => `${am}-${diasNoMes(...am.split("-").map(Number))}`;
 const orcamentoDe = (am) => orcamentoDoMes(E.orcamentos, E.categorias, E.lancamentos, am, hoje());
 const dataCurta = (d) => `${d.slice(8)}/${d.slice(5, 7)}${d.slice(0, 4) === hoje().slice(0, 4) ? "" : `/${d.slice(0, 4)}`}`;
@@ -570,7 +571,7 @@ function telaProjecao() {
   else if (ate.length && m.menor.saldo < m.final) frases.push(`O ponto mais baixo é ${R(m.menor.saldo)}, em ${dataCurta(m.menor.data)}.`);
   if (aGastar > 0) frases.push(`Se você gastar também o que resta do orçamento, fica em <strong>${R(m.final - aGastar)}</strong>.`);
   const conta1 = (rot, v) => (v ? `<div class="linha"><span>${rot}</span><span class="num">${comSinal(v)}</span></div>` : "");
-  const semMes = cartoes().filter((c) => c.saldo_inicial < 0), semConta = ate.filter((e) => e.semConta).length, semSaldo = correntes().filter((c) => !c.acompanhar_desde).length;
+  const semMes = cartoes().filter((c) => c.saldo_inicial < 0), semConta = ate.filter((e) => e.semConta).length, semSaldo = correntes().filter((c) => saldoDe(c) == null).length;
   const fora = p.fora.filter((l) => l.data <= fimDoMes(m.mes)).length;
   const notas = [
     ...(ate.some((e) => e.especie === "receita") ? [] : ["Nenhuma receita prevista até lá. Lance seu salário com a data em que ele cai, usando Repetir todo mês."]),
@@ -841,8 +842,8 @@ function formularioConta(c = null, tipoNovo = "conta", foco = "") {
     <div class="dupla" data-cartao><label class="campo"><span>Fecha no dia</span><select name="fecha">${dias(c?.dia_fechamento)}</select></label><label class="campo"><span>Vence no dia</span><select name="vence">${dias(c?.dia_vencimento)}</select></label></div>
     <label class="campo" data-cartao><span>Limite, se quiser acompanhar</span><input name="limite" inputmode="decimal" placeholder="0,00" value="${editavel(c?.limite)}"></label>
     <label class="campo" data-so-caixinha><span>Quanto tem guardado hoje</span><input name="guardado" inputmode="decimal" placeholder="0,00" value="${c?.acompanhar_desde && !cartaoAntigo ? editavel(saldoDe(c)) : ""}"></label>
-    <div class="dupla" data-inicio><label class="campo"><span>Acompanhar desde</span><input name="desde" type="date" value="${c?.acompanhar_desde ?? hoje()}"></label>
-      <label class="campo" data-so-conta><span>Saldo nesse dia</span><input name="saldo" inputmode="decimal" placeholder="0,00" value="${c?.acompanhar_desde && !cartaoAntigo ? editavel(ini.saldo_inicial) : ""}"></label></div>
+    <label class="campo" data-so-conta><span>Quanto tem na conta hoje</span><input name="saldo" inputmode="decimal" placeholder="0,00" value="${c && !cartaoAntigo ? editavel(saldoDe(c)) : ""}"></label>
+    <div data-inicio><label class="campo"><span>Acompanhar desde</span><input name="desde" type="date" value="${c?.acompanhar_desde ?? hoje()}"></label></div>
     <p class="fraco" data-ajuda></p>
     <fieldset data-so-caixinha><legend>Meta, se quiser</legend>
       <div class="dupla"><label class="campo"><span>Quanto quer juntar</span><input name="meta" inputmode="decimal" autocomplete="off" placeholder="Sem meta" value="${editavel(c?.meta_valor)}"></label>
@@ -884,14 +885,14 @@ function formularioConta(c = null, tipoNovo = "conta", foco = "") {
   const ajustar = () => {
     const pote = f.tipo.value === "caixinha", k = f.tipo.value === "cartao", pronto = k && f.fecha.value && f.vence.value;
     f.querySelectorAll("[data-cartao]").forEach((x) => { x.hidden = !k; });
-    f.querySelector("[data-so-conta]").hidden = k;
+    f.querySelector("[data-so-conta]").hidden = k || pote;
     f.querySelectorAll("[data-so-caixinha]").forEach((x) => { x.hidden = !pote; });
-    f.querySelector("[data-inicio]").hidden = pote;
+    f.querySelector("[data-inicio]").hidden = !k;
     f.fecha.required = f.vence.required = f.desde.required = k;
     const inicio = k && f.fecha.value ? inicioDoCiclo({ dia_fechamento: +f.fecha.value }, hoje()) : null;
     if (inicio && !mexeuData) f.desde.value = inicio;
     f.querySelector("[data-ajuda]").innerHTML = pote ? c?.tipo === "caixinha" ? "Mude aqui só para corrigir um erro. Se rendeu, use Atualizar saldo, que guarda o histórico." : "Depois, quando render, use Atualizar saldo para guardar o histórico."
-      : !k ? "Use o saldo do começo desse dia. O app soma e desconta o que você lançar nesta conta a partir dele. Vazio, a conta fica sem saldo."
+      : !k ? "Copie o saldo que o banco mostra agora. Ele já inclui o que você lançou até hoje; os próximos lançamentos desta conta somam e descontam sozinhos. Vazio, a conta fica sem saldo."
       : inicio && f.desde.value > inicio ? `<span class="alerta">A fatura atual começou em ${dataCurta(inicio)}. Com essa data, compras lançadas antes de ${dataCurta(f.desde.value)} ficam fora dela.</span>`
       : "As compras a partir dessa data entram nas faturas. As anteriores ficam só no histórico.";
     f.querySelector("[data-banco]").hidden = !pronto;
@@ -934,13 +935,14 @@ function formularioConta(c = null, tipoNovo = "conta", foco = "") {
       if (lerUsado() != null && divida.semFatura < 0) return invalido(f.usado, `As faturas somam ${R(divida.somaFaturas)}. O limite usado não pode ser menor.`);
     }
     const campos = {
-      faturas_iniciais: divida.faturas_iniciais, tipo: f.tipo.value, nome: f.nome.value.trim(), acompanhar_desde: k || texto ? f.desde.value || null : null, saldo_inicial: k ? divida.saldo_inicial : (negativo ? -1 : 1) * (numero ?? 0) || 0,
+      faturas_iniciais: divida.faturas_iniciais, tipo: f.tipo.value, nome: f.nome.value.trim(), acompanhar_desde: k ? f.desde.value : null, saldo_inicial: divida.saldo_inicial,
       limite: k ? lerValor(f.limite.value) : null, dia_fechamento: k ? +f.fecha.value : null, dia_vencimento: k ? +f.vence.value : null, meta_valor: meta, meta_prazo: prazo,
     };
-    if (pote) {
+    if (pote || (!k && texto)) {
       // Guarda o ponto de partida que faz o saldo de hoje bater com o valor informado.
-      const desde = c?.acompanhar_desde ?? hoje(), movimento = c ? saldoDe({ ...c, saldo_inicial: 0, acompanhar_desde: desde }) : 0;
-      Object.assign(campos, { acompanhar_desde: desde, saldo_inicial: Math.round(((lerValor(f.guardado.value) ?? 0) - movimento) * 100) / 100 });
+      const valor = pote ? lerValor(f.guardado.value) ?? 0 : (negativo ? -1 : 1) * (numero ?? 0);
+      const desde = !cartaoAntigo && c?.acompanhar_desde <= hoje() ? c.acompanhar_desde : hoje(), movimento = c ? saldoDe({ ...c, saldo_inicial: 0, acompanhar_desde: desde }) : 0;
+      Object.assign(campos, { acompanhar_desde: desde, saldo_inicial: Math.round((valor - movimento) * 100) / 100 });
     }
     executar(ev.submitter, async () => {
       const salva = await ok(c ? sb.from("contas").update(campos).eq("id", c.id).select().single() : sb.from("contas").insert(campos).select().single());

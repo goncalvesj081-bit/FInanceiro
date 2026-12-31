@@ -15,7 +15,9 @@ const lancar = async ({ tipo, valor, descricao = "", data, conta, repete, vezes,
 };
 await t.entrar();
 await ir("contas"); await t.foto("c-vazio");
-await p.click('[data-tipo=conta][data-acao=nova-conta]'); await p.fill("dialog [name=nome]", "Corrente"); await p.fill("dialog [name=desde]", "2026-12-01"); await p.fill("dialog [name=saldo]", "1.000"); await salvar();
+await p.click('[data-tipo=conta][data-acao=nova-conta]'); await p.fill("dialog [name=nome]", "Corrente"); ok("conta não pede data", !(await p.isVisible("dialog [name=desde]"))); await p.fill("dialog [name=saldo]", "1.000"); await salvar();
+ok("saldo informado vale a partir de hoje", banco.contas[0].acompanhar_desde === "2026-12-22" && (await t.numero(".saldo .valor")) === 1000);
+banco.contas[0].acompanhar_desde = "2026-12-01";
 await p.click('[data-tipo=conta][data-acao=nova-conta]'); await p.fill("dialog [name=nome]", "Reserva"); await p.fill("dialog [name=saldo]", "0"); await salvar();
 await p.click('[data-tipo=conta][data-acao=nova-conta]'); await p.fill("dialog [name=nome]", "Nubank"); await salvar();
 ok("conta sem saldo informado fica sem saldo", banco.contas.find((c) => c.nome === "Nubank").acompanhar_desde === null);
@@ -25,6 +27,20 @@ await lancar({ valor: "77", data: "2026-11-10", conta: "Nubank", descricao: "Ant
 await lancar({ valor: "50", data: "2026-12-03", conta: "Nubank", descricao: "Farmácia" }); await salvar();
 await ir("contas");
 ok("saldo soma receita e desconta despesa", (await t.numero(".saldo .valor")) === 4900);
+
+// Conta com início no futuro: o saldo ficava em zero e nada que já entrou aparecia
+const corrente = banco.contas.find((c) => c.nome === "Corrente");
+corrente.acompanhar_desde = "2027-01-01"; corrente.saldo_inicial = 0; await p.reload(); await ir("contas");
+ok("início no futuro pede o saldo em vez de mostrar zero", (await p.locator('.item:has-text("Corrente")').textContent()).includes("Toque para informar"));
+await p.click('.item:has-text("Corrente")'); ok("e o campo vem vazio", (await p.inputValue("dialog [name=saldo]")) === ""); await p.fill("dialog [name=saldo]", "4.800"); await t.foto("c-saldo", false); await salvar();
+ok("informar o saldo de hoje resolve", (await t.numero(".saldo .valor")) === 4800 && corrente.acompanhar_desde <= "2026-12-22");
+await lancar({ valor: "30", data: "2026-12-22", conta: "Corrente", descricao: "Pão" }); await salvar(); await ir("contas");
+ok("lançamento novo mexe no saldo", (await t.numero(".saldo .valor")) === 4770);
+await p.click('.item:has-text("Corrente")'); await p.fill("dialog [name=saldo]", "-5"); await salvar();
+ok("corrigir com valor negativo bate com o informado", (await p.locator(".saldo .valor").textContent()).match(/[-−]/) && corrente.saldo_inicial === 25);
+await p.click('.item:has-text("Corrente")'); ok("reabrir mostra o saldo de hoje", (await p.inputValue("dialog [name=saldo]")) === "-5,00"); await salvar();
+ok("salvar sem mudar mantém o saldo", corrente.saldo_inicial === 25);
+corrente.acompanhar_desde = "2026-12-01"; corrente.saldo_inicial = 1000; banco.lancamentos.splice(banco.lancamentos.findIndex((l) => l.descricao === "Pão"), 1); await p.reload(); await ir("contas");
 
 // Conta importada vira cartão
 await p.click('.item:has-text("Nubank")'); await p.check("dialog [name=tipo][value=cartao]", { force: true });

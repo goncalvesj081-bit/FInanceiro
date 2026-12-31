@@ -49,7 +49,7 @@ Situação em 22/12/2026.
 - Ao repetir uma descrição já usada, o app sugere a mesma categoria.
 
 ### Contas, cartões e faturas
-- Saldo de cada conta e o total disponível hoje, a partir de um saldo que você informa.
+- Saldo de cada conta e o total disponível hoje, a partir do saldo de hoje que você informa. Dá para corrigir a qualquer momento, sem escolher data.
 - Caixinhas separadas do dinheiro da conta, com guardar e resgatar. Nada disso conta como despesa.
 - Atualização do saldo da caixinha, com histórico de quanto rendeu em cada período. O rendimento não entra nas receitas do mês.
 - Meta por caixinha, com valor e prazo opcional: quanto falta, quanto guardar por mês, em que mês chega no ritmo atual e a evolução ao longo do tempo.
