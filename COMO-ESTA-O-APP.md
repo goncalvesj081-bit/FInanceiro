@@ -45,6 +45,7 @@ Situação em 22/12/2026.
 - Lista do mês separada por dia, com busca e filtros por tipo e categoria.
 - Lançar, editar e excluir despesas, receitas e estornos.
 - Parcelar uma compra ou repetir um valor todo mês, de 2 a 60 meses.
+- Conta que se repete pode ficar com **Confirmar no dia**: quando a data chega, a tela Mês pergunta de qual conta ou cartão saiu, e dá para corrigir o valor e o dia.
 - Excluir só uma parcela, ou ela e as próximas.
 - Ao repetir uma descrição já usada, o app sugere a mesma categoria.
 

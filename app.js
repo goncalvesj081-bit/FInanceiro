@@ -4,7 +4,7 @@ import {
   fatura, faturasDoCartao, limiteDisponivel, limiteUsado, faturasAjustaveis, ajustarComBanco, planejarRestauracao,
   planejado, orcamentoDoMes, gravarOrcamento, mediaPorCategoria, projetar,
   recorrentes, mudancas, destaques, historicoSaldo, progressoMeta, compromissos, gastosPorMes,
-} from "./calculos.js?v=12";
+} from "./calculos.js?v=13";
 
 // Chave pública: quem protege os dados são as regras por usuário no banco (RLS).
 const SUPABASE_URL = "https://vsbwjxleruixyfsrbjmq.supabase.co";
@@ -215,7 +215,7 @@ function telaMes() {
   const ls = doMes(E.mes), gastos = despesas(ls), { entrou, saiu, saldo } = resumo(E.lancamentos, E.mes);
   if (!ls.length) {
     return `${topoPeriodo()}${avisosFatura()}<div class="vazio"><p>Nenhum lançamento em ${nomeMes(E.mes).toLowerCase()}. ${E.lancamentos.length ? "" : "Comece lançando seu salário e os gastos de hoje, ou traga o histórico da planilha em Ajustes."}</p>
-      <button class="botao" data-acao="novo">Lançar agora</button></div>${blocoOrcamento()}${E.mes === hoje().slice(0, 7) ? `${blocoProjecao()}${blocoAlertas()}` : ""}`;
+      <button class="botao" data-acao="novo">Lançar agora</button></div>${E.mes === hoje().slice(0, 7) ? blocoConfirmar() : ""}${blocoOrcamento()}${E.mes === hoje().slice(0, 7) ? `${blocoProjecao()}${blocoAlertas()}` : ""}`;
   }
   const maior = Math.max(entrou, saiu);
   const [a, m] = E.mes.split("-").map(Number), total = diasNoMes(a, m);
@@ -234,7 +234,7 @@ function telaMes() {
   }
   const fluxo = (rot, v, c) => `<div><dt>${rot}</dt><dd class="barra ${c}" style="width:${maior > 0 ? Math.max(v / maior, 0) * 100 : 0}%"></dd><dd class="num">${R(v)}</dd></div>`;
 
-  return `${topoPeriodo()}${atual ? avisosFatura() : ""}
+  return `${topoPeriodo()}${atual ? `${avisosFatura()}${blocoConfirmar()}` : ""}
     <section class="saldo"><p>${atual ? "Sobra do mês" : "Resultado do mês"}</p>
       <p class="valor ${saldo < 0 ? "alerta" : ""}">${R(saldo)}</p><p class="frase">${frase}</p>
       <dl class="fluxo">${fluxo("Entrou", entrou, "receita")}${fluxo("Saiu", saiu, "despesa")}</dl></section>
@@ -243,6 +243,10 @@ function telaMes() {
 }
 /* Alertas dispensados ficam só neste aparelho. */
 const lerDispensados = () => { try { return JSON.parse(localStorage.getItem("financeiro.dispensados")) ?? []; } catch { return []; } };
+function dispensar(chave) {
+  localStorage.setItem("financeiro.dispensados", JSON.stringify([...lerDispensados(), chave].slice(-300)));
+  const y = scrollY; desenhar(); scrollTo(0, y); avisar("Dispensado neste aparelho.");
+}
 function repetidos() {
   const fora = new Set(lerDispensados());
   return recorrentes(E.lancamentos, hoje()).filter((x) => !fora.has(`repete:${x.chave}`));
@@ -282,13 +286,23 @@ function telaAlertas() {
   const meses = new Set(E.lancamentos.filter((l) => l.tipo === "despesa" && l.data.slice(0, 7) < mes).map((l) => l.data.slice(0, 7))).size;
   const total = soma(reps);
   return `<header class="topo"><h1>Alertas</h1><a class="link" href="#mes">Mês</a></header>
-    <div class="grade duas"><div class="grade">
+    <div class="grade duas"><div class="grade">${blocoConfirmar()}
       <section class="folha" id="alertas-agora"><header><h2>Agora</h2></header>${lista.length ? `<ul class="lista">${lista.map(itemAlerta).join("")}</ul>` : `<p class="fraco">Nada fora do normal agora.</p>`}
         ${meses < 3 ? `<p class="fraco nota-historico">${meses ? `Há gastos de ${meses} ${meses === 1 ? "mês anterior" : "meses anteriores"}` : "Ainda não há gastos de meses anteriores"}. Para comparar categorias, o app precisa de 2 meses completos. Para achar gastos que se repetem, de 3. Importar a planilha em Ajustes traz esse histórico de uma vez.</p>` : ""}
         ${dispensados ? '<button class="link" data-acao="redefinir-alertas">Mostrar de novo o que dispensei</button>' : ""}</section>
       ${blocoResumo(anterior)}</div>
       <section class="folha" id="repetidos"><header><h2>Gastos que se repetem</h2>${reps.length ? `<span class="num">${R(total)} por mês</span>` : ""}</header>
         ${reps.length ? `<p class="fraco">O app achou estes pelo nome e pelo valor. Se algum não for mensal, dispense.</p><ul class="lista">${reps.map((x) => `<li class="alerta-item"><div class="item"><span><b>${esc(x.nome)}</b><span class="fraco">${R(x.valor)}, há ${x.meses} meses seguidos. ${x.prevista ? "Próximo mês já previsto." : `Próximo perto de ${dataCurta(x.proxima)}.`}</span></span>${x.prevista ? "" : `<button class="link" data-acao="prever-repetido" data-id="${esc(x.chave)}" aria-label="Prever ${esc(x.nome)}">Prever</button>`}</div><button class="icone" data-acao="dispensar" data-chave="repete:${esc(x.chave)}" aria-label="${esc(x.nome)} não se repete">${svg("fechar")}</button></li>`).join("")}</ul>` : '<p class="fraco">Assinaturas e contas fixas aparecem aqui quando o mesmo nome surge uma vez por mês, há pelo menos 3 meses, com valor parecido.</p>'}</section></div>`;
+}
+// Contas que se repetem e chegaram no dia sem dizer de onde saiu o dinheiro.
+function porConfirmar() {
+  const fora = new Set(lerDispensados());
+  return E.lancamentos.filter((l) => l.serie_tipo === "repeticao" && !l.conta_id && l.data <= hoje() && !fora.has(`conta:${l.id}`)).sort((a, b) => a.data.localeCompare(b.data));
+}
+function blocoConfirmar() {
+  const ls = porConfirmar();
+  if (!ls.length || !E.contas.some((c) => c.tipo !== "caixinha")) return "";
+  return `<section class="folha avulsa confirmar"><header><h2>Confirmar conta</h2></header><ul class="lista">${ls.map((l) => `<li><button class="item" data-acao="confirmar-conta" data-id="${l.id}"><span><b>${esc(l.descricao || nomeCategoria(l.categoria_id))}</b><span class="fraco">${dataCurta(l.data)}. ${l.tipo === "receita" ? "Onde entrou?" : "De onde saiu?"}</span></span><span class="num">${R(l.valor)}</span></button></li>`).join("")}</ul></section>`;
 }
 // Faturas fechadas sem pagamento, ou abertas que vencem em até 7 dias.
 function avisosFatura() {
@@ -735,7 +749,9 @@ function formulario(l = null, dia = null, modelo = null) {
     f.vezes.disabled = !modo;
     const resumo = f.querySelector("#resumo-vezes");
     resumo.hidden = !(modo && v && n >= 2 && n <= 60);
-    if (!resumo.hidden) resumo.textContent = modo === "parcelar" ? `${n} parcelas de ${R(dividir(v, n)[0])}, uma por mês. O total é ${R(v)}.` : `${R(v)} por mês durante ${n} meses.`;
+    const noDia = modo === "repetir" && !f.conta.value;
+    f.conta.options[0].textContent = modo === "repetir" ? "Confirmar no dia" : "Não informar";
+    if (!resumo.hidden) resumo.textContent = modo === "parcelar" ? `${n} parcelas de ${R(dividir(v, n)[0])}, uma por mês. O total é ${R(v)}.` : `${R(v)} por mês durante ${n} meses.${noDia ? ` Em cada mês, quando chegar o dia, o app pergunta ${f.tipo.value === "receita" ? "onde entrou" : "de qual conta ou cartão saiu"}.` : ""}`;
   }
   montarContas(ini.conta_id);
   montarFatura(ini.fatura_mes?.slice(0, 7));
@@ -786,6 +802,32 @@ function formulario(l = null, dia = null, modelo = null) {
     } else { dialogo.close(); E.mes = f.data.value.slice(0, 7); E.dia = null; }
     avisar(`${f.tipo.value === "despesa" && f.estorno.checked ? "Estorno salvo" : "Salvo"}: ${R(valor)}`);
     await executar(null, recarregar);
+  });
+}
+function formularioConfirmar(l) {
+  const receita = l.tipo === "receita", nome = l.descricao || nomeCategoria(l.categoria_id);
+  const opcoes = E.contas.filter((c) => c.tipo === "conta" || (c.tipo === "cartao" && !receita));
+  // Sugere a conta usada na última vez.
+  const ultima = E.lancamentos.filter((x) => x.conta_id && x.data < l.data && (x.grupo_id === l.grupo_id || (l.descricao && mesmoNome(x.descricao, l.descricao)))).sort((a, b) => b.data.localeCompare(a.data))[0]?.conta_id;
+  abrirDialogo(`<form><header><h2 id="dialogo-titulo">${esc(nome)}</h2><button type="button" class="icone" data-fechar aria-label="Fechar">${svg("fechar")}</button></header>
+    <label class="campo"><span>${receita ? "Onde entrou" : "De onde saiu"}</span><select name="conta" required><option value="">Escolha a conta${receita ? "" : " ou o cartão"}</option>${opcoes.map((c) => `<option value="${c.id}" ${c.id === ultima ? "selected" : ""}>${esc(c.nome)}</option>`).join("")}</select></label>
+    <div class="dupla"><label class="campo"><span>Valor em reais</span><input name="valor" inputmode="decimal" autocomplete="off" value="${editavel(l.valor)}" required></label>
+      <label class="campo"><span>Data</span><input name="data" type="date" value="${l.data}" max="${hoje()}" required></label></div>
+    <p class="fraco">Se o valor ou o dia foi outro, corrija aqui. Só este mês muda.</p>
+    <div class="acoes"><button type="button" class="botao" id="sem-conta">Deixar sem conta</button><button class="botao principal">Confirmar</button></div></form>`);
+  const f = dialogo.querySelector("form");
+  f.addEventListener("input", () => f.valor.setCustomValidity(""));
+  f.querySelector("#sem-conta").addEventListener("click", () => { dispensar(`conta:${l.id}`); dialogo.close(); });
+  f.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const valor = lerValor(f.valor.value), c = conta(f.conta.value);
+    if (!valor) { f.valor.setCustomValidity("Digite um valor maior que zero, como 25,90."); return f.valor.reportValidity(); }
+    const nova = { ...l, valor, data: f.data.value, conta_id: c.id, fatura_mes: null };
+    const { data, conta_id, fatura_mes } = c.tipo === "cartao" ? marcarFaturas(c, [nova])[0] : nova;
+    executar(ev.submitter, async () => {
+      await ok(sb.from("lancamentos").update({ valor, data, conta_id, fatura_mes }).eq("id", l.id).select().single());
+      await recarregar();
+    }).then((deu) => { if (deu) { dialogo.close(); avisar(`Confirmado: ${c.nome}.`); } });
   });
 }
 function formularioOrcamento() {
@@ -1131,7 +1173,8 @@ app.addEventListener("click", async (ev) => {
   if (acao === "novo") formulario();
   if (acao === "ver-gastos") { E.mes = hoje().slice(0, 7); E.filtro = { busca: "", tipo: "despesa", categoria: id }; location.hash = "lancamentos"; }
   if (acao === "ver-resumo") { E.mes = id; if (rota() === "mes") { desenhar(); scrollTo(0, 0); } else location.hash = "mes"; }
-  if (acao === "dispensar") { localStorage.setItem("financeiro.dispensados", JSON.stringify([...lerDispensados(), el.dataset.chave].slice(-300))); const y = scrollY; desenhar(); scrollTo(0, y); avisar("Dispensado neste aparelho."); }
+  if (acao === "dispensar") dispensar(el.dataset.chave);
+  if (acao === "confirmar-conta") formularioConfirmar(E.lancamentos.find((l) => l.id === id));
   if (acao === "redefinir-alertas") { localStorage.removeItem("financeiro.dispensados"); desenhar(); }
   if (acao === "lancar-repetido" || acao === "prever-repetido") {
     const x = repetidos().find((y) => y.chave === id), { descricao, categoria_id, conta_id } = x.ultimo;
